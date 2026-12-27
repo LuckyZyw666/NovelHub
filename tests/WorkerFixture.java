@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Test-only transport. Exercise the bundled parsers and TXT merger without external sites.
+import cn.hutool.json.JSONObject;
+import com.pcdd.sonovel.context.HttpClientContext;
+import com.pcdd.sonovel.core.AppConfigLoader;
+import java.net.SocketTimeoutException;
+import java.nio.file.*;
+import java.util.concurrent.ConcurrentHashMap;
+import okhttp3.*;
+
+public class WorkerFixture {
+    public static void main(String[] args) throws Exception {
+        Path engine = Path.of(args[0]);
+        String mode = args[1];
+        String url = "https://example.invalid/book";
+        System.setProperty("config.file",engine.resolve("config.ini").toString());
+        var cfg = AppConfigLoader.APP_CONFIG;
+        cfg.setActiveRules(Path.of("../rules.json").toAbsolutePath().toString());
+        cfg.setDownloadPath(Path.of(".").toAbsolutePath().normalize().toString());
+        cfg.setEnableProgressbar(0);
+        cfg.setEnableRetry(1);
+        cfg.setMaxRetries(2);
+        cfg.setRetryMinInterval(500);
+        cfg.setMinInterval(1);
+        cfg.setMaxInterval(2);
+        var counts = new ConcurrentHashMap<String,Integer>();
+        HttpClientContext.set(new OkHttpClient.Builder().addInterceptor(chain -> {
+            String path = chain.request().url().encodedPath();
+            int n = counts.merge(path, 1, Integer::sum);
+            String html;
+            if (path.equals("/book")) {
+                html = """
+                    <html><head><meta charset="utf-8"></head><body><h1>测试书</h1><b>作者</b>
+                    <a href="/one">第一章</a><a href="/two">第二章</a><a href="/three">第三章</a>
+                    </body></html>
+                    """;
+            } else {
+                if (mode.equals("empty") || (path.equals("/two") && !mode.equals("resume")) ||
+                    (path.equals("/one") && n == 1 && mode.equals("strict")))
+                    throw new SocketTimeoutException("simulated timeout");
+                html = "<html><body><div id='text'><p>chapter" + path + "</p></div></body></html>";
+            }
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(ResponseBody.create(html,MediaType.get("text/html"))).build();
+        }).build());
+        try {
+            if (mode.equals("preview")) {
+                NovelWorker.preview(url, 9);
+            } else {
+                var req = new JSONObject().set("url",url).set("start",1).set("end",3).set("format","txt")
+                    .set("skipFailed",!mode.equals("strict"));
+                NovelWorker.download(cfg,req,Path.of("../cache"));
+            }
+        } catch (IllegalArgumentException e) {
+            if (!(mode.equals("strict") && e.getMessage().contains("部分章节")) &&
+                !(mode.equals("empty") && e.getMessage().contains("全部章节"))) throw e;
+        }
+        System.out.println("calls="+new java.util.TreeMap<>(counts));
+        System.exit(0);
+    }
+}

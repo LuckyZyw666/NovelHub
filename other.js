@@ -69,7 +69,10 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="config-field"><label for="outFormat">文件格式</label><select id="outFormat"></select></div>
         <div class="config-field"><label for="firstChapter">章节范围</label><input id="firstChapter" type="number" min="1" required>
           至 <input aria-label="结束章节" id="lastChapter" type="number" min="1" required><button type="button" id="everyChapter">全部</button></div>
-        <div id="selection" role="status" class="k"></div><div class="actions"><button type="button" id="dismiss">取消</button>
+        <div id="selection" role="status" class="k"></div>
+        <label class="skip-failed"><input type="checkbox" id="skipFailed" name="skipFailed">
+          重试后仍有失败章节时，导出缺章文件</label>
+        <div class="actions"><button type="button" id="dismiss">取消</button>
           <button type="submit" class="primary">加入下载任务</button></div>
       </form>
     </dialog>
@@ -226,7 +229,8 @@ document.addEventListener('DOMContentLoaded', () => {
     e.preventDefault();
     if (!preview || +first.value > +last.value) return;
     $('#otherDownload [type=submit]').disabled = true;
-    send('download',{url:preview.url,format:$('#outFormat').value,start:+first.value,end:+last.value,seq});
+    send('download',{url:preview.url,format:$('#outFormat').value,start:+first.value,end:+last.value,
+      skipFailed:$('#skipFailed').checked,seq});
   };
   let pendingCancelId = null, pendingCancelTimer = null;
   function renderJobs(el, list, history) {
@@ -237,7 +241,7 @@ document.addEventListener('DOMContentLoaded', () => {
       <button type="button" class="sm primary" data-go-search>去搜索小说</button>
     </div>`;
     el.innerHTML = list.map((j,i) => {
-      const state = {running:'下载中',queued:'排队中',done:'已完成',failed:'失败',cancelled:'已取消'}[j.state];
+      const state = {running:'下载中',queued:'排队中',done:'已完成',partial:'已导出，存在缺章',failed:'失败',cancelled:'已取消'}[j.state];
       const total = j.end-j.start+1;
       const active = ['running','queued'].includes(j.state);
       const isConfirm = pendingCancelId === j.id;
@@ -247,11 +251,12 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="k">${val(j.format.toUpperCase())} · 第 ${j.start}–${j.end} 章${j.time ? ' · ' + val(j.time) : ''}</div>
         ${j.file ? '<p>'+val(j.file)+'</p>' : ''}
         ${j.error ? '<p class="error">'+val(j.error)+'</p>' : ''}
+        ${j.missing?.length ? '<details class="missing"><summary>查看失败章节（'+j.missing.length+' 章）</summary><p>第 '+val(j.missing.join('、'))+' 章</p></details>' : ''}
         ${active ? '<div class="progressRow"><progress aria-label="下载章节" value="'+j.done+'" max="'+total+'"></progress><span class="k jobProgress">'+j.done+' / '+total+'</span></div>' : ''}
         <div class="actions">
         ${active ? `<button class="sm ${isConfirm ? 'danger-confirm' : ''}" data-cancel="${val(j.id)}">${isConfirm ? '确认取消？' : '取消任务'}</button>` :
           '<button class="sm" data-retry="'+i+'">重新预览</button>' +
-          (j.state==='done' ? '<button class="sm primary" data-view>查看书库</button>' : '') +
+          (j.file ? '<button class="sm primary" data-view>查看书库</button>' : '') +
           (history ? '' : '<button class="sm" data-clear="'+val(j.id)+'">移除记录</button>')}
         </div></article>`;
     }).join('') || emptyMarkup;
@@ -320,6 +325,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <details><summary>目录预览（前 ${data.titles.length} 章）</summary>
         <ol>${data.titles.map(t => '<li>'+val(t)+'</li>').join('')}</ol></details>`;
       form.hidden = false;
+      $('#skipFailed').checked = false;
       $('#outFormat').value = current.format || 'epub';
       allChapters();
     }
@@ -339,12 +345,14 @@ document.addEventListener('DOMContentLoaded', () => {
       const job = current.jobs?.find(j => j.id === data.id);
       if (!job) return;
       job.done = data.done;
+      job.failed = data.failed;
       const card = $('#otherJobs [data-id="'+data.id+'"]');
       if (!card) return;
       const total = job.end-job.start+1;
       card.querySelector('progress').value = job.done;
       card.querySelector('.jobProgress').textContent = job.done+' / '+total;
-      if (job.done === total) card.querySelector('.stateText').textContent = '正在合并';
+      if (job.failed) card.querySelector('.stateText').textContent = job.failed+' 章失败';
+      else if (job.done === total) card.querySelector('.stateText').textContent = '正在合并';
     }
     if (type === 'library') {
       $('#otherFiles').innerHTML = data.map((f,i) => `<tr><td>${val(f.name)}</td><td>${fmtBytes(f.bytes)}</td>
