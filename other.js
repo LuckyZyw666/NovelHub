@@ -27,37 +27,10 @@ document.addEventListener('DOMContentLoaded', () => {
       <h2>搜索小说</h2>
       <div class="card">
         <form id="otherSearch" class="form-inline-stretch">
-          <input id="otherQuery" type="text" aria-label="其他小说关键词" autocomplete="off" maxlength="2048"
-            placeholder="输入书名、作者或支持的书籍详情页链接" required>
-          <button class="primary">${$('.nav a[href="#search"] svg').outerHTML}<span>搜索</span></button>
+          <input id="otherQuery" type="text" aria-label="搜索其他小说，可输入书名、作者或书籍链接" autocomplete="off" maxlength="2048">
+          <button type="submit" class="primary">搜索</button>
         </form>
         <div class="otherHint" role="status"></div>
-      </div>
-      <div id="otherEmpty">
-        <svg width="254" viewBox="0 0 280 182" aria-hidden="true">
-          <ellipse cx="138" cy="161" rx="122" ry="8" fill="#599886" opacity=".16"/>
-          <path d="M46 142C10 77 65 14 147 23S285 97 223 154Z" fill="#69b4aa" opacity=".11"/>
-          <g stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-            <g stroke="#2f645f"><rect x="60" y="132" width="162" height="26" rx="9" fill="#64ac98"/>
-              <path d="M80 137v16m6-16v16m108-16v16" stroke="#ffe4a7"/>
-              <path d="M116 139h47v12h-47z" fill="#ffedc7"/></g>
-            <g stroke="#774438"><path d="M68 111h148c19 0 19 22 0 22H68Z" fill="#e87350"/>
-              <path d="M66 114h108q9 8 0 16H66q6-8 0-16Z" fill="#fff3d8"/>
-              <path d="M87 122h73" stroke="#ddb992"/>
-              <path d="M106 124h12v23l-6-5-6 5z" fill="#efa538"/></g>
-            <path d="M144 70Q172 68 176 42T201 9M157 61Q142 39 112 41" stroke="#367564" fill="none"/>
-            <path d="M169 56Q155 30 119 44Q138 65 169 56ZM177 36Q173 7 208 6Q202 33 177 36ZM174 52Q192 27 221 42Q201 60 174 52Z" stroke="#367564" fill="#68b288"/>
-            <path d="M179 51l28-8m-41 11-31-8m44-15 17-16" stroke="#367564"/>
-            <g stroke="#46536a"><path d="M44 66Q92 56 138 83Q182 52 232 65L214 121Q180 110 139 127Q106 111 63 121Z" fill="#5d83ab"/>
-              <path d="M56 54Q98 45 138 79Q181 45 222 53L208 113Q176 103 139 122Q102 102 70 114Z" fill="#fff4d8"/>
-              <path d="M138 79l1 43"/></g>
-            <path d="M80 69Q105 69 125 84M83 81Q107 81 126 94M86 93Q105 92 117 100M153 84Q172 68 199 67M153 94Q172 80 197 79M152 104Q172 92 192 91" stroke="#d3ad82" fill="none"/>
-            <path d="M45 34v14m-7-7h14m178 59v14m-7-7h14m-141-87v9m-5-5h10" stroke="#e9a443"/>
-          </g>
-        </svg>
-        <strong>从多个书源找书</strong>
-        <p>同一本书可能有多个版本，选定书源后可以预览目录。</p>
-        <button id="showSources">查看支持的书源</button>
       </div>
       <div id="otherResults" hidden>
         <div class="resultHead"><strong>搜索结果</strong><select id="filterSource" aria-label="筛选书源"></select></div>
@@ -89,14 +62,14 @@ document.addEventListener('DOMContentLoaded', () => {
         <p class="k">更改后自动保存，只影响其他小说的新任务。已下载的文件保留在原位置。</p>
       </div>
     </section>
-    <dialog id="otherDialog">
-      <div class="dialogTitle"><h3>书籍详情</h3><button aria-label="关闭" id="hidePreview">×</button></div>
-      <div id="otherDetails"></div>
+    <dialog id="otherDialog" aria-labelledby="detailHeading">
+      <div class="dialogTitle"><h3 id="detailHeading">书籍详情</h3><button aria-label="关闭" id="hidePreview">×</button></div>
+      <div id="otherDetails" aria-live="polite"></div>
       <form id="otherDownload" hidden>
         <div class="config-field"><label for="outFormat">文件格式</label><select id="outFormat"></select></div>
         <div class="config-field"><label for="firstChapter">章节范围</label><input id="firstChapter" type="number" min="1" required>
           至 <input aria-label="结束章节" id="lastChapter" type="number" min="1" required><button type="button" id="everyChapter">全部</button></div>
-        <div id="selection" class="k"></div><div class="actions"><button type="button" id="dismiss">取消</button>
+        <div id="selection" role="status" class="k"></div><div class="actions"><button type="button" id="dismiss">取消</button>
           <button type="submit" class="primary">加入下载任务</button></div>
       </form>
     </dialog>
@@ -104,10 +77,27 @@ document.addEventListener('DOMContentLoaded', () => {
   const dialog = $('#otherDialog');
   const q = $('#otherQuery'), go = $('#otherSearch button'), form = $('#otherDownload');
   const first = $('#firstChapter'), last = $('#lastChapter'), filter = $('#filterSource');
-  let other = false, current = {}, results = [], seq = 0, busy = false, preview, keyword = '';
+  let other = false, current = {}, seq = 0, busy = false, preview, keyword = '';
+  const results = [], seenUrls = new Set();
   const val = text => esc(String(text ?? ''));
   const src = text => '<span class="sourceTag">' + val(text) + '</span>';
-  const hint = text => $('.otherHint').textContent = text;
+  const hint = (text, mode = '') => {
+    const el = $('.otherHint');
+    el.textContent = text;
+    el.classList.toggle('is-loading', mode === 'loading');
+    el.classList.toggle('is-error', mode === 'error');
+  };
+  const idleIcon = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`;
+  const skeletonMarkup = `<div class="skeleton-wrap" aria-busy="true">
+    <span class="sr-only">正在读取书籍信息和目录…</span>
+    <div class="skeleton skeleton-title"></div>
+    <div class="skeleton skeleton-meta"></div>
+    <div class="skeleton skeleton-line"></div>
+    <div class="skeleton skeleton-line"></div>
+    <div class="skeleton skeleton-line short"></div>
+    <div class="skeleton skeleton-block"></div>
+  </div>`;
   const notice = document.createElement('div');
   notice.id = 'hubNotice';
   notice.setAttribute('role','alert');
@@ -140,12 +130,23 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#tomato').onclick = () => choose(false);
   $('#others').onclick = () => choose(true);
   window.addEventListener('hashchange',switchPage);
-  $('#showSources').onclick = () => location.hash = '#status';
+  const search = setupSearch(page.querySelector('[data-page="search"]'), () => {
+    resetLookup();
+    results.length = 0;
+    seenUrls.clear();
+    $('#otherResults tbody').replaceChildren();
+    $('#otherResults').hidden = true;
+  });
   $('#reloadOther').onclick = () => send('library');
   $('#pickOther').onclick = () => send('pick');
   $('#otherFormat').onchange = e => send('format',{format:e.target.value});
+  for (const field of page.querySelectorAll('select, input[type=number]')) {
+    field.name = field.id;
+    field.autocomplete = 'off';
+  }
   $('#outFormat').innerHTML = $('#otherFormat').innerHTML;
   function goLabel() {
+    q.readOnly = busy;
     go.querySelector('span').textContent = busy ? '停止搜索' : /^https?:\/\//i.test(q.value.trim()) ? '查看详情' : '搜索';
   }
   q.oninput = goLabel;
@@ -157,11 +158,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if (title.includes(keyword) || author.includes(keyword)) return 2;
       return 3;
     };
+    // Preserve the selected book when another source inserts rows above it.
+    const focused = document.activeElement?.dataset.preview;
     const items = results.filter(r => !filter.value || r.sourceName === filter.value)
       .sort((a,b) => score(a)-score(b) || a.bookName.length-b.bookName.length);
     $('#otherResults tbody').innerHTML = items.map(r =>
       `<tr><td>${val(r.bookName)}</td><td>${val(r.author?.replace(/^作者[:：]\s*/,'') || '未知')}</td><td>${src(r.sourceName)}</td>
-        <td><button class="sm primary" data-preview="${results.indexOf(r)}">预览下载</button></td></tr>`).join('');
+        <td><button class="sm primary" data-preview="${r.index}">预览下载</button></td></tr>`).join('');
+    if (focused !== undefined) $('#otherResults [data-preview="' + focused + '"]')?.focus();
   }
   filter.onchange = showResults;
   function resetLookup() {
@@ -172,28 +176,35 @@ document.addEventListener('DOMContentLoaded', () => {
     if (busy) hint('已显示当前搜索结果');
     resetLookup();
     preview = null;
-    $('#otherDetails').textContent = '正在读取书籍信息和目录…';
+    $('#otherDetails').innerHTML = skeletonMarkup;
     form.hidden = true;
     if (!dialog.open) dialog.showModal();
     send('preview',{url,seq});
   }
   $('#otherResults').onclick = e => {
-    const row = results[e.target.dataset.preview];
+    const btn = e.target.closest('button[data-preview]');
+    const row = btn && results[btn.dataset.preview];
     if (row) viewBook(row.url);
   };
   $('#otherSearch').onsubmit = e => {
     e.preventDefault();
     const query = q.value.trim();
-    if (busy) { resetLookup(); hint('已停止搜索，保留当前结果。'); return; }
+    if (busy) {
+      resetLookup();
+      search.finish(!!results.length);
+      hint(results.length ? '已停止搜索，保留当前结果。' : '已停止搜索。');
+      return;
+    }
     if (!query) return;
     if (/^https?:\/\//i.test(query)) { viewBook(query); return; }
-    results = [];
+    results.length = 0;
+    seenUrls.clear();
     keyword = query.toLowerCase();
     filter.replaceChildren(new Option('全部书源',''));
     $('#otherResults').hidden = true;
-    $('#otherEmpty').hidden = true;
+    search.start(query);
     busy = true; goLabel();
-    hint('正在从多个书源搜索…');
+    hint('正在从多个书源搜索…', 'loading');
     send('search',{query,seq:++seq});
   };
   function updateRange() {
@@ -217,29 +228,60 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#otherDownload [type=submit]').disabled = true;
     send('download',{url:preview.url,format:$('#outFormat').value,start:+first.value,end:+last.value,seq});
   };
+  let pendingCancelId = null, pendingCancelTimer = null;
   function renderJobs(el, list, history) {
+    const emptyMarkup = `<div class="card idle-card">
+      <div class="idle-icon">${idleIcon}</div>
+      <strong>暂无其他小说的下载${history ? '历史' : '任务'}</strong>
+      <p>${history ? '完成的下载记录会自动保留在这里，方便重新预览或定位。' : '在搜索页选择书源并预览目录后，可将章节加入下载队列。'}</p>
+      <button type="button" class="sm primary" data-go-search>去搜索小说</button>
+    </div>`;
     el.innerHTML = list.map((j,i) => {
       const state = {running:'下载中',queued:'排队中',done:'已完成',failed:'失败',cancelled:'已取消'}[j.state];
       const total = j.end-j.start+1;
       const active = ['running','queued'].includes(j.state);
+      const isConfirm = pendingCancelId === j.id;
       return `<article class="card soJob" data-id="${val(j.id)}">
         <div class="jobHeader"><strong>${val(j.title)}</strong>${src(j.source)}
-          <span class="stateText ${j.state==='failed'?'error':''}">${state}</span></div>
-        <div class="k">${val(j.format.toUpperCase())}　·　第 ${j.start}–${j.end} 章　${val(j.time)}</div>
+          <span class="stateText is-${val(j.state)} ${j.state==='failed'?'error':''}">${state}</span></div>
+        <div class="k">${val(j.format.toUpperCase())} · 第 ${j.start}–${j.end} 章${j.time ? ' · ' + val(j.time) : ''}</div>
         ${j.file ? '<p>'+val(j.file)+'</p>' : ''}
         ${j.error ? '<p class="error">'+val(j.error)+'</p>' : ''}
-        ${active ? '<progress value="'+j.done+'" max="'+total+'"></progress><span class="k jobProgress">'+j.done+' / '+total+'</span>' : ''}
+        ${active ? '<div class="progressRow"><progress aria-label="下载章节" value="'+j.done+'" max="'+total+'"></progress><span class="k jobProgress">'+j.done+' / '+total+'</span></div>' : ''}
         <div class="actions">
-        ${active ? '<button class="sm" data-cancel="'+val(j.id)+'">取消任务</button>' :
+        ${active ? `<button class="sm ${isConfirm ? 'danger-confirm' : ''}" data-cancel="${val(j.id)}">${isConfirm ? '确认取消？' : '取消任务'}</button>` :
           '<button class="sm" data-retry="'+i+'">重新预览</button>' +
           (j.state==='done' ? '<button class="sm primary" data-view>查看书库</button>' : '') +
           (history ? '' : '<button class="sm" data-clear="'+val(j.id)+'">移除记录</button>')}
         </div></article>`;
-    }).join('') || '<div class="card idle">暂无其他小说的下载' + (history ? '历史' : '任务') + '</div>';
+    }).join('') || emptyMarkup;
     el.onclick = e => {
-      const d = e.target.dataset;
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const d = btn.dataset;
+      if (d.goSearch !== undefined) { location.hash = '#search'; return; }
       if (d.retry !== undefined) viewBook(list[d.retry].url);
-      if (d.cancel && confirm('确认取消此任务吗？')) send('cancel',{id:d.cancel});
+      if (d.cancel) {
+        if (pendingCancelId === d.cancel) {
+          clearTimeout(pendingCancelTimer);
+          pendingCancelId = null;
+          send('cancel',{id:d.cancel});
+        } else {
+          pendingCancelId = d.cancel;
+          btn.textContent = '确认取消？';
+          btn.classList.add('danger-confirm');
+          clearTimeout(pendingCancelTimer);
+          pendingCancelTimer = setTimeout(() => {
+            if (pendingCancelId === d.cancel) {
+              pendingCancelId = null;
+              if (btn.isConnected) {
+                btn.textContent = '取消任务';
+                btn.classList.remove('danger-confirm');
+              }
+            }
+          }, 3200);
+        }
+      }
       if (d.clear) send('clear',{id:d.clear});
       if (d.view !== undefined) location.hash = '#library';
     };
@@ -248,30 +290,33 @@ document.addEventListener('DOMContentLoaded', () => {
     const {type,data,seq:reply} = e.data;
     if (!type || (reply && reply !== seq)) return;
     if (type === 'error') {
+      if (busy) search.finish(!!results.length);
       busy = false; goLabel();
-      if (dialog.open) { form.hidden = true; $('#otherDetails').textContent = data; }
-      else if (other && location.hash === '#search') hint(data);
+      if (dialog.open) { form.hidden = true; $('#otherDetails').innerHTML = `<div class="detailError">${val(data)}</div>`; }
+      else if (other && location.hash === '#search') hint(data, 'error');
       else notify(data);
     }
     if (type === 'results') {
       for (const item of data.items) {
-        if (!results.some(r => r.url === item.url)) results.push(item);
+        if (seenUrls.has(item.url)) continue;
+        seenUrls.add(item.url);
+        results.push({...item, index:results.length});
         if (![...filter.options].some(o => o.value === item.sourceName)) filter.add(new Option(item.sourceName,item.sourceName));
       }
-      hint(`已查询 ${data.checked} / ${data.total} 个书源，找到 ${results.length} 条结果`);
+      hint(`已查询 ${data.checked} / ${data.total} 个书源，找到 ${results.length} 条结果`, busy ? 'loading' : '');
       $('#otherResults').hidden = !results.length;
       showResults();
     }
     if (type === 'searched') {
       busy = false; goLabel();
-      hint(results.length ? `已查询 ${data} 个书源，找到 ${results.length} 条结果` : '没有找到匹配结果。请尝试完整书名，部分书源可能暂时无法访问。');
-      $('#otherEmpty').hidden = !!results.length;
+      hint(results.length ? `已查询 ${data} 个书源，找到 ${results.length} 条结果` : '没有找到匹配结果。请尝试完整书名，部分书源可能暂时无法访问。', results.length ? '' : 'error');
+      search.finish(!!results.length);
     }
     if (type === 'preview') {
       preview = data;
       $('#otherDetails').innerHTML = `<h3>${val(data.title)}</h3>
-        <p>${val(data.author)}　${src(data.source)}　共 ${data.count} 章</p>
-        <p class="intro">${val(data.intro?.slice(0,200))}</p>
+        <div class="detailMeta"><span>${val(data.author || '未知作者')}</span>${src(data.source)}<span>共 ${data.count} 章</span></div>
+        ${data.intro ? `<p class="intro">${val(data.intro.slice(0,220))}</p>` : ''}
         <details><summary>目录预览（前 ${data.titles.length} 章）</summary>
         <ol>${data.titles.map(t => '<li>'+val(t)+'</li>').join('')}</ol></details>`;
       form.hidden = false;
@@ -306,7 +351,8 @@ document.addEventListener('DOMContentLoaded', () => {
          <td>${val(f.time)}</td><td><button class="sm" data-file="${i}">定位文件</button></td></tr>`).join('') ||
          '<tr class="empty-row"><td colspan="4">暂无已下载的书籍</td></tr>';
       $('#otherFiles').onclick = event => {
-        const file = data[event.target.dataset.file];
+        const btn = event.target.closest('button[data-file]');
+        const file = btn && data[btn.dataset.file];
         if (file) send('locate',{query:file.name});
       };
     }
