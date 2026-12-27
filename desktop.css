@@ -1,0 +1,138 @@
+:root, :root[data-theme] {
+  --primary: #df4835;
+  --primary-hover: #c83925;
+  --primary-light: rgba(236,78,49,.11);
+  --sidebar-width: 208px;
+  --radius: 13px;
+}
+:root[data-theme="light"] {
+  --bg:#f7f8fa; --text-main:#222a38; --text-secondary:#515c6d; --text-muted:#6b7382;
+}
+@media(prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --bg:#f7f8fa; --text-main:#222a38; --text-secondary:#515c6d; --text-muted:#6b7382;
+  }
+}
+body { font-family:"Segoe UI","Microsoft YaHei UI",sans-serif; }
+.brand { padding:27px 16px; font-size:17px; color:var(--text-main); border:0; }
+.nav { padding:6px 13px; gap:5px }
+.nav a { gap:13px; padding:11px 16px; font-size:15px }
+.nav a.active { background:var(--primary-light); color:var(--primary); font-weight:650 }
+.nav a[href="#updates"] { margin-bottom:19px; position:relative }
+.nav a[href="#updates"]::after {
+  content:''; position:absolute; height:1px; background:var(--border); left:12px; right:12px; bottom:-12px
+}
+.sidebar-footer .free-notice { padding:8px 0; }
+.free-notice a {color:var(--primary)}
+.sidebar-footer { padding:10px 14px 16px; }
+.main-content { max-width:none; min-width:0; padding:32px clamp(24px,3.5vw,62px) }
+.section { max-width:1120px; margin:auto; }
+h2 { font-size:24px; margin-bottom:22px; justify-content:space-between; }
+h2 button { background:var(--surface); border:1px solid var(--border); color:var(--text-secondary);
+  padding:8px 14px; font-weight:500; border-radius:9px; gap:8px }
+.card,.table-wrap {box-shadow:0 2px 4px rgba(30,42,60,.025)}
+#search .card { padding:18px; }
+#searchHint:empty { display:none }
+#q { background:var(--surface); padding:12px 15px; border-radius:9px; }
+#q:focus { border-color:#f18b79; }
+#searchForm { gap:12px; }
+#searchForm button { padding:0 24px; gap:9px; border-radius:9px; font-size:15px }
+#emptySearch { text-align:center; padding:clamp(10px,7vh,100px) 0 36px }
+#emptySearch svg { display:block; width:clamp(210px,33vh,300px); margin:0 auto 17px; }
+#emptySearch strong { font-size:19px; letter-spacing:.3px }
+#emptySearch p { color:var(--text-muted); font-size:14px; margin:9px 0 20px }
+#emptySearch a { color:var(--primary); font-size:14px; font-weight:600; text-decoration:none; }
+#emptySearch a:hover { text-decoration:underline; }
+#emptySearch a span { font:18px 'Segoe UI'; margin-left:4px; }
+#saveDir {overflow-wrap:anywhere}
+#choosePath {padding:8px 10px}
+@media(max-height:640px) {
+  .brand { padding:15px 16px; }
+  .nav a { padding:8px 16px; }
+  .sidebar-footer { padding:4px 10px }
+  .main-content { padding-top:18px }
+  #emptySearch { padding-top:10px }
+}
+
+/* Shared source switch and the so-novel views */
+.main-content { padding-top:24px }
+.brand { font-size:19px; gap:12px; padding-left:23px }
+#sourceBar { display:flex; justify-content:space-between; align-items:center; gap:12px;
+  max-width:1120px; margin:0 auto 25px; border-bottom:1px solid var(--border); padding-bottom:19px }
+#sources { display:flex; border-radius:12px; padding:4px; background:var(--surface);
+  box-shadow:var(--shadow-sm); border:1px solid var(--border); gap:4px }
+#sources button { font-size:15px; padding:10px 19px; color:var(--text-secondary);
+  background:transparent; border-radius:9px; gap:9px; line-height:21px; transition:background .2s }
+#sources button:hover {background:var(--btn-default-bg)}
+#sources #tomato[aria-pressed=true] {background:#d8432e; color:white}
+#sources #others[aria-pressed=true] {background:#107b6f; color:white}
+#sources button span:not(:empty) { font-size:12px; line-height:19px; min-width:19px; border-radius:15px; background:var(--btn-default-bg); padding:0 5px }
+#sources button span:empty {display:none}
+#sources button[aria-pressed=true] span:not(:empty) {background:rgba(255,255,255,.24)}
+#openBooks { background:var(--surface); color:var(--text-secondary); border:1px solid var(--border); padding:10px 15px; gap:8px; border-radius:9px }
+#openBooks:hover { color:var(--primary); border-color:var(--primary) }
+body:not(.other) #otherPage, body.other .main-content>.section, body.other .nav a[href="#updates"],
+body.other #iidWarningModal, #otherPage [hidden] { display:none!important }
+body.other { --primary:#107b6f; --primary-hover:#05655a; --primary-light:rgba(34,163,139,.13) }
+body.other .brand rect {fill:#107b6f}
+body.other .nav a[href="#history"] { margin-bottom:19px }
+body.other .nav a[href="#history"]::after {content:none}
+#otherPage { max-width:1120px; margin:auto }
+#otherPage section:not([hidden]) { animation:sectionIn .2s ease-out }
+#otherSearch {gap:12px}
+#otherSearch button {font-size:15px; gap:8px; border-radius:9px; padding:0 24px}
+#otherQuery {max-width:none; background:var(--surface); padding:12px 15px; border-radius:9px; font-size:.95rem}
+#otherPage section[data-page=search] .card {padding:18px}
+.otherHint:not(:empty) {margin:11px 0 0; font-size:14px; color:var(--text-secondary); overflow-wrap:anywhere}
+#otherEmpty {text-align:center; padding-top:clamp(15px,6vh,74px)}
+#otherEmpty svg {display:block; width:clamp(195px,32vh,278px); margin:0 auto 12px}
+#otherEmpty strong {font-size:19px}
+#otherEmpty p {font-size:14px; margin:9px 0 13px; color:var(--text-muted)}
+#showSources {background:none; color:var(--primary)}
+#showSources:hover {text-decoration:underline}
+.otherPath {word-break:break-all; font-size:14px}
+p.otherPath {margin:-8px 0 18px}
+.resultHead,.jobHeader,.dialogTitle,.actions {display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+.resultHead,.dialogTitle {justify-content:space-between; margin-bottom:14px}
+.resultHead select {width:180px; padding:7px 10px; background:var(--surface)}
+#otherResults th:last-child {width:112px}
+#otherResults tr td:first-child {font-weight:600}
+#otherResults td, #otherFiles td {overflow-wrap:anywhere}
+.sourceTag {display:inline-block; background:var(--primary-light); color:var(--primary); font-size:13px; padding:3px 9px; white-space:nowrap; border-radius:6px }
+#sourceNames {display:flex; gap:10px; flex-wrap:wrap; margin:16px 0}
+#otherDialog {position:fixed; max-width:90vw; width:540px; max-height:88vh; overflow:auto; margin:auto;
+  background:var(--surface); color:var(--text-main); border:1px solid var(--border); border-radius:16px; padding:22px 26px; box-shadow:var(--shadow-lg)}
+#otherDialog::backdrop {background:rgba(19,32,44,.43)}
+.dialogTitle {border-bottom:1px solid var(--border); padding-bottom:14px}
+.dialogTitle h3 {margin:0; font-size:16px}
+#hidePreview {font-size:22px; font-weight:400; padding:0 10px; height:32px}
+#otherDetails {font-size:14px; overflow-wrap:anywhere}
+#otherDetails h3 {font-size:21px; margin-bottom:5px}
+#otherDetails details {padding:9px 12px; margin:14px 0; background:var(--input-bg); border-radius:9px }
+#otherDetails summary {cursor:pointer}
+#otherDetails ol {padding:8px 0 2px 24px; color:var(--text-secondary)}
+.intro {font-size:14px; color:var(--text-secondary); margin-top:10px; line-height:1.75}
+#otherDialog label {min-width:74px; font-size:14px}
+#otherDialog input[type=number] {width:100px}
+#otherDialog select {width:auto; min-width:150px}
+#otherDialog .actions {margin-top:20px}
+#selection {margin-top:10px}
+.soJob progress {width:calc(100% - 110px); margin-right:14px; accent-color:var(--primary); height:12px}
+.soJob .jobProgress,.soJob p {font-size:13px; overflow-wrap:anywhere}
+.soJob .actions {margin-top:10px}
+.actions {justify-content:flex-end}
+.jobHeader strong {overflow-wrap:anywhere}
+.jobHeader .stateText {margin-left:auto; font-size:14px; font-weight:600}
+.soJob .k {margin:9px 0}
+.idle {color:var(--text-muted); text-align:center; padding:50px}
+#hubNotice:not(:empty) {position:fixed; left:50%; bottom:30px; transform:translateX(-50%);
+  color:white; background:#293447; border-radius:10px; padding:12px 20px; z-index:9999}
+@media(max-height:700px) {
+  #sourceBar {margin-bottom:12px; padding-bottom:12px}
+  #otherEmpty, #emptySearch {padding-top:4px}
+  #otherEmpty svg, #emptySearch svg {width:175px; margin-bottom:6px}
+  .main-content {padding-top:15px}
+  h2 {font-size:21px; margin-bottom:14px}
+}
+:root[data-theme=dark] body.other {--primary:#229e8e}
+@media(prefers-color-scheme:dark) { :root:not([data-theme]) body.other {--primary:#229e8e} }

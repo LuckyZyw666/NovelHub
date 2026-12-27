@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="小说下载器 · 双源版" Language="2052" Codepage="936" Version="1.0.0"
+           Manufacturer="NovelHub" UpgradeCode="688F29F0-6CE4-41D5-9158-02B391649E23">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" SummaryCodepage="936"/>
+    <MajorUpgrade DowngradeErrorMessage="已安装更新版本。" AllowSameVersionUpgrades="yes"/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Icon Id="Tomato.ico" SourceFile="$(var.Icon)"/>
+    <Property Id="ARPPRODUCTICON" Value="Tomato.ico"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="DesktopFolder"/>
+      <Directory Id="ProgramMenuFolder"/>
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="Apps" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="NovelHub">
+            <Directory Id="ENGINEDIR" Name="SoNovel"/>
+            <Component Id="DesktopApp" Guid="1B288180-C82A-4801-BCE5-38E8187FE848" Win64="yes">
+              <RegistryValue Root="HKCU" Key="Software\NovelHub" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
+              <File Id="Launcher" Source="$(var.Bundle)\小说下载器.exe"/>
+              <File Id="Core" Source="$(var.Bundle)\TomatoCore.exe"/>
+              <File Id="WebCore" Source="$(var.Bundle)\Microsoft.Web.WebView2.Core.dll"/>
+              <File Id="WebForms" Source="$(var.Bundle)\Microsoft.Web.WebView2.WinForms.dll"/>
+              <File Id="WebLoader" Source="$(var.Bundle)\WebView2Loader.dll"/>
+              <File Id="License" Source="$(var.Bundle)\LICENSE.txt"/>
+              <File Id="WebLicense" Source="$(var.Bundle)\WebView2-LICENSE.txt"/>
+              <File Id="WebNotice" Source="$(var.Bundle)\WebView2-NOTICE.txt"/>
+              <File Id="TtsLicense" Source="$(var.Bundle)\msedge-tts-LICENSE.txt"/>
+              <File Id="Guide" Source="$(var.Bundle)\使用说明.txt"/>
+              <Shortcut Id="DesktopLink" Directory="DesktopFolder" Name="小说下载器" Target="[#Launcher]" WorkingDirectory="INSTALLDIR" Icon="Tomato.ico"/>
+              <Shortcut Id="StartMenuLink" Directory="ProgramMenuFolder" Name="小说下载器" Target="[#Launcher]" WorkingDirectory="INSTALLDIR" Icon="Tomato.ico"/>
+              <RemoveFolder Id="RemoveApp" Directory="INSTALLDIR" On="uninstall"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Complete" Title="小说下载器" Level="1">
+      <ComponentRef Id="DesktopApp"/>
+      <ComponentGroupRef Id="OtherEngine"/>
+    </Feature>
+    <UIRef Id="WixUI_Minimal"/>
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)"/>
+  </Product>
+</Wix>
