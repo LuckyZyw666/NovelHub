@@ -79,7 +79,9 @@ namespace TomatoDesktop
             Size = new Size(Math.Min((int)(1120 * scale), area.Width - 48),
                             Math.Min((int)(770 * scale), area.Height - 48));
             web.ZoomFactor = scale / dpi;
-            BackColor = Color.FromArgb(247, 248, 250);
+            bool isDark = File.Exists(themePath) && File.ReadAllText(themePath).Trim() == "dark";
+            BackColor = isDark ? Color.FromArgb(18, 25, 38) : Color.FromArgb(247, 249, 252);
+            loading.ForeColor = isDark ? Color.FromArgb(235, 241, 252) : Color.FromArgb(26, 40, 65);
             loading.Font = new Font("Microsoft YaHei UI", 12);
             Controls.Add(web);
             Controls.Add(loading);
@@ -161,7 +163,15 @@ namespace TomatoDesktop
                 browser.AddWebResourceRequestedFilter(core.Origin + "/*", CoreWebView2WebResourceContext.All);
                 browser.WebResourceRequested += (s, e) => {
                     if (!Local(e.Request.Uri)) return;
-                    if (!core.Alive || (e.Request.Method != "GET" && new Uri(e.Request.Uri).AbsolutePath == "/api/self_update"))
+                    // Serve only our two bundled illustrations, without contacting the core.
+                    var path = new Uri(e.Request.Uri).AbsolutePath;
+                    if (e.Request.Method == "GET" && (path == "/hub/landscape.jpg" || path == "/hub/classics.jpg"))
+                    {
+                        var image = Assembly.GetExecutingAssembly().GetManifestResourceStream(Path.GetFileName(path));
+                        e.Response = env.CreateWebResourceResponse(image, 200, "OK", "Content-Type: image/jpeg");
+                        return;
+                    }
+                    if (!core.Alive || (e.Request.Method != "GET" && path == "/api/self_update"))
                     {
                         e.Response = env.CreateWebResourceResponse(null, 403, "Forbidden", "");
                         return;
@@ -179,7 +189,7 @@ namespace TomatoDesktop
                 string init = "if (location.origin === '" + core.Origin + "' && window === top) {\n";
                 if (theme == "dark" || theme == "light") init += "localStorage.setItem('tnd.theme','" + theme + "');\n";
                 string script = Resource("desktop.js").Replace("/*STYLES*/", Resource("desktop.css"))
-                    .Replace("<!--BOOKS-->", Resource("books.svg")) + "\n" + Resource("other.js");
+                    + "\n" + Resource("other.js");
                 await browser.AddScriptToExecuteOnDocumentCreatedAsync(init + script + "\n}");
                 if (closing) return;
                 browser.NavigationCompleted += Loaded;

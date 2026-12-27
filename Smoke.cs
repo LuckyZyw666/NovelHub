@@ -45,10 +45,22 @@ namespace TomatoDesktop
             var browser = web.CoreWebView2;
             await Expect("document.querySelector('#search.active #q') !== null && document.getElementById('version').textContent === '" + Build.Version + "' && !!document.querySelector('#openBooks')");
             await Expect("document.querySelector('#libraryBody').textContent.includes('测试.txt')");
+            await Expect("document.querySelector('.sidebar-footer .free-notice a')?.href === 'https://github.com/LuckyZyw666/NovelHub' && document.querySelector('.free-notice-mobile a')?.href === 'https://github.com/LuckyZyw666/NovelHub'");
             await Expect("innerWidth > 768 && typeof openPreview === 'function' && typeof doSearch === 'function' && typeof parseBookId === 'function'");
             await Task.Delay(700);
             using (var file = File.Create(Path.Combine(testDir, "search.png")))
                 await browser.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, file);
+            // Exercise the shelf and session history without contacting a book source.
+            await browser.ExecuteScriptAsync(
+                "(() => { const old = window.doSearch; try {" +
+                "window.doSearch = async query => { document.getElementById('searchResults').innerHTML = '<tr><td></td></tr>';" +
+                "document.querySelector('#searchResults td').textContent = query; };" +
+                "document.querySelector('#search .classics button').click();" +
+                "} finally { window.doSearch = old; } })()");
+            await Expect("document.querySelector('#searchResults td')?.textContent === '西游记' && !document.querySelector('#search .table-wrap').hidden");
+            await browser.ExecuteScriptAsync("document.querySelector('#search .clear-query').click()");
+            await Expect("document.activeElement.id === 'q' && !document.getElementById('q').value && document.querySelector('#search .recent [data-query]')?.textContent === '西游记'");
+            await Expect("document.querySelector('#otherPage .recent').hidden");
             await browser.ExecuteScriptAsync(
                 "(() => { const el = document.querySelector('#q'); const old = window.openPreview;" +
                 "window.openPreview = id => { document.title = 'preview-' + id }; el.value='https://fanqienovel.com/page/123456789';" +
