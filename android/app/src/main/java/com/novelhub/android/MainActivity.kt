@@ -14,7 +14,11 @@ import android.os.Bundle
 import android.view.Gravity
 import android.webkit.*
 import android.widget.TextView
+import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import android.graphics.Color
 import com.novelhub.android.bridge.AndroidBridge
 import kotlin.concurrent.thread
 
@@ -22,11 +26,13 @@ class MainActivity : Activity() {
     private val hub get() = application as Hub
     private val core get() = hub.core
     private var browser: WebView? = null
+    private lateinit var container: FrameLayout
 
     private lateinit var bridge: AndroidBridge
     private val prefs by lazy { getSharedPreferences("hub", MODE_PRIVATE) }
 
     private fun theme(dark: Boolean) {
+        container.setBackgroundColor(Color.parseColor(if (dark) "#191d1c" else "#faf6ee"))
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark
@@ -103,6 +109,14 @@ class MainActivity : Activity() {
         val origin = core.origin
         val web = WebView(this)
         browser = web
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        container = FrameLayout(this).apply { addView(web) }
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -136,7 +150,7 @@ class MainActivity : Activity() {
                     val name = path.removePrefix("/hub/")
                     val type = when (name) {
                         "landscape.jpg", "classics.jpg" -> "image/jpeg"
-                        "desktop.css" -> "text/css"
+                        "desktop.css", "mobile.css" -> "text/css"
                         "bridge.js", "desktop.js", "other.js", "android.js" -> "application/javascript"
                         "theme.js" -> return WebResourceResponse("application/javascript", "UTF-8",
                             (if (style == "dark" || style == "light") "localStorage.setItem('tnd.theme','$style')" else "").byteInputStream())
@@ -147,9 +161,10 @@ class MainActivity : Activity() {
                 if (request.isForMainFrame) {
                     if (path != "/" || request.method != "GET") return denied()
                     return runCatching {
-                        val html = core.index()
+                        val html = core.index().replace("initial-scale=1", "initial-scale=1, viewport-fit=cover")
                             .replace("</head>", """<script src="/hub/theme.js"></script>
-                                <link rel="stylesheet" href="/hub/desktop.css"></head>""")
+                                <link rel="stylesheet" href="/hub/desktop.css">
+                                <link rel="stylesheet" href="/hub/mobile.css"></head>""")
                             .replace("</body>", """<script src="/hub/bridge.js"></script>
                                 <script src="/hub/desktop.js"></script>
                                 <script src="/hub/other.js"></script>
@@ -163,7 +178,7 @@ class MainActivity : Activity() {
                 return null
             }
         }
-        setContentView(web)
+        setContentView(container)
         web.loadUrl("$origin/#search")
     }
 
@@ -181,6 +196,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         if (::bridge.isInitialized && hub.bridge === bridge) hub.bridge = null
+        if (::container.isInitialized) container.removeAllViews()
         browser?.destroy()
         if (isFinishing) {
             hub.finishing = true

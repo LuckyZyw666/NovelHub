@@ -19,6 +19,51 @@
   };
 
   document.addEventListener('DOMContentLoaded', () => {
+    const nav = document.querySelector('#navigation');
+    const links = {search:'搜索', jobs:'任务', library:'书库', config:'设置'};
+    const subs = document.createElement('nav');
+    subs.id = 'subnav';
+    subs.setAttribute('aria-label','更多页面');
+    document.querySelector('#sourceBar').after(subs);
+    for (const link of nav.querySelectorAll('a')) {
+      const label = links[link.hash.slice(1)];
+      if (label) link.lastChild.textContent = label;
+      else link.hidden = true;
+    }
+    function sync() {
+      const key = location.hash.slice(1);
+      const book = ['history','library','updates'].includes(key);
+      const settings = ['config','status'].includes(key);
+      const selected = book ? 'library' : settings ? 'config' : key;
+      for (const link of nav.querySelectorAll('a')) {
+        link.classList.toggle('active', link.hash === '#'+selected);
+        if (link.classList.contains('active')) link.setAttribute('aria-current','page');
+        else link.removeAttribute('aria-current');
+      }
+      const tabs = book ? {library:'已下载',history:'历史',updates:'更新'} :
+        settings ? {config:'偏好设置',status:'运行状态'} : {};
+      subs.hidden = !book && !settings;
+      subs.replaceChildren();
+      for (const [id,label] of Object.entries(tabs)) {
+        if (id === 'updates' && document.body.classList.contains('other')) continue;
+        const a = document.createElement('a');
+        a.href = '#'+id;
+        a.textContent = label;
+        if (id === key) a.setAttribute('aria-current','page');
+        subs.append(a);
+      }
+      window.scrollTo(0,0);
+    }
+    window.addEventListener('hashchange',sync);
+    document.querySelector('#sources').addEventListener('click',sync);
+    document.addEventListener('focusin', e => {
+      if (e.target.matches('#q,#otherQuery')) setTimeout(()=>e.target.scrollIntoView({block:'nearest'}),300);
+    });
+    document.querySelector('#q').placeholder = '书名、ID 或分享链接';
+    document.querySelector('#otherQuery').placeholder = '书名、作者或链接';
+    sync();
+    window.addEventListener('load', () => requestAnimationFrame(() => window.scrollTo(0,0)));
+    hubBridge.post('theme:'+document.documentElement.dataset.theme);
     const library = document.querySelector('#libraryBody');
     new MutationObserver(() => {
       for (const a of library.querySelectorAll('td:last-child a[href^="/download/"]:not([data-share])')) {
