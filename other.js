@@ -158,7 +158,9 @@ document.addEventListener('DOMContentLoaded', () => {
       rows.push(`<tr><td>${val(f.name)}</td><td>${fmtBytes(f.bytes)}</td>
         <td>${val(f.time)}</td><td><div class="file-actions">
         <button class="sm" data-file="${i}" data-action="open">打开</button>
-        <button class="sm" data-file="${i}" data-action="locate">定位文件</button></div></td></tr>`);
+        ${hubBridge.platform === 'android'
+          ? '<button class="sm" data-file="'+i+'" data-action="share">分享</button>'
+          : '<button class="sm" data-file="'+i+'" data-action="locate">定位文件</button>'}</div></td></tr>`);
     });
     $('#fileCount').textContent = rows.length + ' 个文件';
     $('#otherFiles').innerHTML = rows.join('') || '<tr class="empty-row"><td colspan="4">' +

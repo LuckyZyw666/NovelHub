@@ -2,6 +2,13 @@ package com.novelhub.android
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import com.novelhub.android.service.DownloadForegroundService
+import com.novelhub.android.storage.BookStore
+import org.json.JSONObject
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
@@ -26,19 +33,51 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun monitor(source: String) {
+        runCatching { startForegroundService(Intent(this, DownloadForegroundService::class.java).setAction(source)) }
+            .onFailure { Toast.makeText(this, "无法启动后台服务，请保持应用打开", Toast.LENGTH_LONG).show() }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED && !prefs.getBoolean("asked", false)) {
+            prefs.edit().putBoolean("asked", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+    }
+
     private fun receive(message: String) {
+        if (message.startsWith("so:")) {
+            val raw = message.removePrefix("so:")
+            val body = runCatching { JSONObject(raw) }.getOrNull() ?: return
+            val action = body.optString("action")
+            when (action) {
+                "folder" -> browser?.evaluateJavascript("location.hash='library'", null)
+                "open", "share" -> runCatching {
+                    BookStore.open(this, if (body.optBoolean("tomato")) core.books else hub.otherFolder,
+                        body.getString("query"), action == "share")
+                }.onFailure { Toast.makeText(this, "无法打开文件，请检查文件和阅读器", Toast.LENGTH_SHORT).show() }
+                else -> {
+                    if (action == "download" || action == "resume") monitor("other")
+                    hub.dispatch(raw)
+                }
+            }
+            return
+        }
         when (message) {
-            "books", "so:{\"action\":\"folder\"}" -> browser?.evaluateJavascript("location.hash='library'", null)
+            "books" -> browser?.evaluateJavascript("location.hash='library'", null)
             "theme:dark", "theme:light" -> {
                 prefs.edit().putString("theme", message.substringAfter(':')).apply()
                 theme(message == "theme:dark")
             }
-            else -> if (message.startsWith("so:")) hub.dispatch(message.removePrefix("so:"))
+            "tomato:download" -> monitor("tomato")
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hub.finishing = false
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
+        }
         val message = TextView(this).apply {
             gravity = Gravity.CENTER
             text = "正在启动 NovelHub…"
@@ -77,6 +116,7 @@ class MainActivity : Activity() {
         web.addJavascriptInterface(bridge, "AndroidBridge")
         val style = prefs.getString("theme", null)
         if (style != null) theme(style == "dark")
+        web.webChromeClient = WebChromeClient()
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
@@ -97,7 +137,7 @@ class MainActivity : Activity() {
                     val type = when (name) {
                         "landscape.jpg", "classics.jpg" -> "image/jpeg"
                         "desktop.css" -> "text/css"
-                        "bridge.js", "desktop.js", "other.js" -> "application/javascript"
+                        "bridge.js", "desktop.js", "other.js", "android.js" -> "application/javascript"
                         "theme.js" -> return WebResourceResponse("application/javascript", "UTF-8",
                             (if (style == "dark" || style == "light") "localStorage.setItem('tnd.theme','$style')" else "").byteInputStream())
                         else -> return denied()
@@ -112,7 +152,8 @@ class MainActivity : Activity() {
                                 <link rel="stylesheet" href="/hub/desktop.css"></head>""")
                             .replace("</body>", """<script src="/hub/bridge.js"></script>
                                 <script src="/hub/desktop.js"></script>
-                                <script src="/hub/other.js"></script></body>""")
+                                <script src="/hub/other.js"></script>
+                                <script src="/hub/android.js"></script></body>""")
                         WebResourceResponse("text/html", "UTF-8", html.byteInputStream()).apply {
                             responseHeaders = mapOf("Content-Security-Policy" to
                                 "default-src 'self'; frame-src 'none'; object-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'")
@@ -126,10 +167,25 @@ class MainActivity : Activity() {
         web.loadUrl("$origin/#search")
     }
 
+    @Deprecated("Legacy Android back button")
+    override fun onBackPressed() = goBack()
+
+    private fun goBack() {
+        val web = browser ?: return finish()
+        web.evaluateJavascript("window.hubBack?.()") {
+            if (it != "true") {
+                if (hub.downloading) moveTaskToBack(true) else finish()
+            }
+        }
+    }
+
     override fun onDestroy() {
         if (::bridge.isInitialized && hub.bridge === bridge) hub.bridge = null
         browser?.destroy()
-        if (isFinishing) hub.commands.execute { if (hub.engine.running() == null) core.close() }
+        if (isFinishing) {
+            hub.finishing = true
+            hub.commands.execute { if (!hub.downloading && hub.finishing) core.close() }
+        }
         super.onDestroy()
     }
 }

@@ -10,6 +10,8 @@ import java.util.concurrent.Executors
 
 class Hub : Application() {
     val core by lazy { TomatoCoreRunner(this) }
+    @Volatile var downloading = false
+    @Volatile var finishing = false
     val commands = Executors.newSingleThreadExecutor()
     @Volatile var bridge: AndroidBridge? = null
     val otherFolder by lazy { File(filesDir, "books/其他小说") }
