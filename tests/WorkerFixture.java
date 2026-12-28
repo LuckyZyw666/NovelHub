@@ -29,7 +29,11 @@ public class WorkerFixture {
             int n = counts.merge(path, 1, Integer::sum);
             String html;
             if (path.equals("/search")) {
-                html = "<html><body><article><a href='/book'>测试书</a><b>作者</b></article></body></html>";
+                // Exact matches can appear after the first 20 related titles.
+                var rows = new StringBuilder();
+                for (int i = 1; i <= 20; i++)
+                    rows.append("<article><a href='/related").append(i).append("'>测试书续集").append(i).append("</a><b>作者</b></article>");
+                html = "<html><body>" + rows + "<article><a href='/book'>测试书</a><b>作者</b></article></body></html>";
             } else if (path.equals("/book")) {
                 html = """
                     <html><head><meta charset="utf-8"></head><body><h1>测试书</h1><b>作者</b>

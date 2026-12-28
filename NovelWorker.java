@@ -19,6 +19,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class NovelWorker {
+    private static final int SEARCH_LIMIT = 100;
     private static final PrintStream pipe = new PrintStream(System.out, true, StandardCharsets.UTF_8);
     private static final Set<String> formats = Set.of("txt", "epub", "pdf");
     private static final Path snapshot = Path.of("preview.json");
@@ -95,10 +96,6 @@ public final class NovelWorker {
     private static void lookup(BufferedReader in) throws IOException {
         var client = HttpClientContext.get();
         var sources = SourceUtils.getSearchableSources();
-        for (Source source : sources) {
-            source.config.setSearchLimit(20);
-            source.config.setCfBypass(null);
-        }
         // Serialize access to mutable parser rules. Keep stdin responsive during network I/O.
         var executor = Executors.newSingleThreadExecutor();
         Future<?> active = null;
@@ -154,8 +151,10 @@ public final class NovelWorker {
                 issue.remove();
                 var result = new JSONObject().set("source",source.rule.getName());
                 try {
+                    source.config.setSearchLimit(SEARCH_LIMIT);
+                    source.config.setCfBypass(null);
                     var items = new SearchParser(source.config).parse(query);
-                    result.set("items",items.stream().filter(b -> matches(source.rule, b.getUrl())).limit(20).toList());
+                    result.set("items",items.stream().filter(b -> matches(source.rule, b.getUrl())).limit(SEARCH_LIMIT).toList());
                 } catch (Exception ex) {
                     result.set("items",List.of());
                     if (issue.get() == null) issue.set(parseError);

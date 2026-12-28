@@ -29,7 +29,7 @@ $env:GRADLE_USER_HOME = "$PWD\target\android\gradle-home"
 - 启动时检查监听日志、匿名 401 和带认证头的状态响应。在 /api/login 换取 HttpOnly 会话 Cookie，WebView 可直接发送 POST。只允许 127.0.0.1 使用明文 HTTP。应用不向 JS 传递核心口令。
 - 自行编译需要 Rust、cargo-ndk、aarch64-linux-android 目标、NDK 和上游源码。执行 `python android/core.py --source ../Tomato-Novel-Downloader`。脚本在临时检出中禁用默认特性和桌面剪贴板、TTS，保留 official-api，需具备同级 Tomato-Novel-Official-API 私有依赖。加 `--public` 可以调用上游公开构建脚本，但无法使用番茄关键词搜索。签名脚本只接受固定哈希的官方版本。源码交叉编译路径尚未实测。
 - Gradle 从仓库根目录同步桥接、桌面脚本和插画，手机样式仅在 Android 加载。WebView 内禁止跳转到外部页面，HTTPS 链接交给系统浏览器。
-- [so-novel v1.12.1](https://github.com/freeok/so-novel/tree/v1.12.1) 的 13 条规则保存在 app/src/main/assets/rules/main.json。[Kotlin 实现](other-engine/src/main/kotlin/com/novelhub/engine) 使用 OkHttp、Jsoup 和系统 JSON，按规则解析目录与章节，不调用桌面 JVM 或通用脚本引擎。HTTP 书源只尝试同域 HTTPS。站点不支持 HTTPS、跳转到其他域名或网页结构改变时可能无法使用。
+- “其他小说”与 Windows 共用 [16 条书源规则](app/src/main/assets/rules/main.json)，包括 [so-novel v1.12.1](https://github.com/freeok/so-novel/tree/v1.12.1) 默认的 13 个书源，以及笔趣屋、速读谷、燃文小说网。[Kotlin 实现](other-engine/src/main/kotlin/com/novelhub/engine) 使用 OkHttp、Jsoup 和系统 JSON，按规则解析目录与章节，不调用桌面 JVM 或通用脚本引擎。HTTP 书源只尝试同域 HTTPS。站点不支持 HTTPS、跳转到其他域名或网页结构改变时可能无法使用。
 - 其他小说预览缓存目录，显示前 8 章与最后 4 章。下载支持范围选择、取消、重名编号、TXT 和 EPUB。章节失败后最多退避重试两次。正文缓存位于应用 cache/chapters，可由系统释放。重启后其他小说未完成任务需点击继续，恢复时会重新解析目录。
 - 书籍原件在应用私有目录。Android 10 及以上在任务结束后通过 MediaStore 复制成品到 Download/NovelHub/番茄小说 或 Download/NovelHub/其他小说。旧系统从应用书库打开或分享。Android 13 及以上首次启动下载时请求通知权限。拒绝后可在任务页查看进度。
 

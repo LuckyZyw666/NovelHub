@@ -17,8 +17,8 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     libs = [name for name in apk.namelist() if name.startswith("lib/") and name.endswith(".so")]
     check(libs == ["lib/arm64-v8a/libtomatocore.so"], "Unexpected native libraries")
     check(hashlib.sha256(apk.read(libs[0])).hexdigest() == SHA, "Unpinned TomatoCore")
-    check(hashlib.sha256(apk.read("assets/rules/main.json")).hexdigest() ==
-          "9ffaf5324138a7f62cf567175ef8a8d26af3037d42ee5bb772093a201625e92e", "Rules differ")
+    check(hashlib.sha256(web_text(apk.read("assets/rules/main.json"))).hexdigest() ==
+          "d0589e83e8b1b86d947bf9717749125b422fe7546b87c6c97ecb2f2027f0e1be", "Rules differ")
     for name in ["desktop.js", "desktop.css", "bridge.js", "other.js", "books.svg"]:
         check(web_text(apk.read("assets/web/" + name)) == web_text((HERE.parent / name).read_bytes()), name)
     for name in ["mobile.css", "android.js"]:

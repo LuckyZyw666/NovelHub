@@ -456,5 +456,116 @@
       "retryMinInterval": 1500,
       "retryMaxInterval": 3000
     }
+  },
+  {
+    "url": "https://www.fsshu.com/",
+    "name": "笔趣屋",
+    "comment": "详情页含首批目录，章节分页链接使用下划线。",
+    "search": {
+      "url": "https://www.fsshu.com/search.php?q=%s",
+      "method": "get",
+      "result": ".box.hot dl",
+      "bookName": "dd > h3 > a@js:r=r.replace(/^\\[[^\\]]*\\]/,'')",
+      "author": "dd.book_other > span",
+      "latestChapter": "dd.book_other a"
+    },
+    "book": {
+      "url": "https://www\\.fsshu\\.com/biquge/(\\d+_\\d+)/"
+    },
+    "toc": {
+      "item": ".book_list2 > ul > li > a",
+      "nextPage": ".pagination li.page-item.active + li > a"
+    },
+    "chapter": {
+      "title": "h1",
+      "content": "article.font_max",
+      "paragraphTagClosed": false,
+      "paragraphTag": "<br>+",
+      "filterTxt": "第\\s*\\(\\d+/\\d+\\)\\s*页|正在手打中，请稍等片刻|内容更新后，请重新刷新页面，即可获取最新更新！",
+      "filterTag": "script",
+      "nextPage": "#next1"
+    },
+    "crawl": {
+      "concurrency": 2,
+      "minInterval": 600,
+      "maxInterval": 1200
+    }
+  },
+  {
+    "url": "https://www.suduguu.com/",
+    "name": "速读谷",
+    "comment": "章节有访问频率限制，单线程读取。",
+    "search": {
+      "url": "https://www.suduguu.com/i/sor.aspx?key=%s",
+      "method": "get",
+      "result": ".container > .item",
+      "bookName": ".itemtxt > h3 > a",
+      "author": ".itemtxt > p:nth-child(3) > a@js:r=r.replace(/^作者：/,'')",
+      "latestChapter": ".itemtxt > ul > li:first-child > a"
+    },
+    "book": {
+      "url": "https://www\\.suduguu\\.com/(\\d+)/",
+      "bookName": ".itemtxt > h1 > a",
+      "author": ".itemtxt > p:nth-child(3) > a",
+      "intro": "h2.op + div.des",
+      "coverUrl": ".item > a > img",
+      "latestChapter": ".itemtxt > ul > li:first-child > a"
+    },
+    "toc": {
+      "item": "#list > ul > li > a",
+      "nextPage": "#pages > .gr"
+    },
+    "chapter": {
+      "title": ".submenu > h1",
+      "content": ".con",
+      "paragraphTagClosed": true,
+      "filterTxt": "\\(本章完\\)",
+      "filterTag": "script",
+      "nextPage": ".prenext > span:nth-child(3) > a"
+    },
+    "crawl": {
+      "concurrency": 1,
+      "minInterval": 1000,
+      "maxInterval": 2000
+    }
+  },
+  {
+    "url": "https://www.ranwen8.cc/",
+    "name": "燃文小说网",
+    "comment": "移动版会跨域跳转，使用桌面版搜索表单和目录。",
+    "desktopLayout": true,
+    "search": {
+      "url": "https://www.ranwen8.cc/search.html",
+      "method": "post",
+      "data": "{submit: 搜索, s: %s}",
+      "result": "table.grid tr",
+      "bookName": "td:first-child > a",
+      "author": "td:nth-child(3)",
+      "latestChapter": "td:nth-child(2) > a"
+    },
+    "book": {
+      "url": "https://www\\.ranwen8\\.cc/book/(\\d+)/",
+      "bookName": "meta[property=\"og:title\"]",
+      "author": "#info > h1 > small > a",
+      "intro": "meta[property=\"og:description\"]"
+    },
+    "toc": {
+      "item": "ul.chapterlist > li > a",
+      "nextPage": "a.btn[href*=index_]:contains(查看更多章节), select.form-control:has(option[selected] + option) + span > a"
+    },
+    "chapter": {
+      "title": "h1.h1title",
+      "content": "#htmlContent@js:var o=[],m,re=/writeln\\([^']*'([^']+)'\\)/g;while((m=re.exec(r))){o.push(m[1]);}r=o.join('\\n');@java:base64.decode()",
+      "paragraphTagClosed": false,
+      "paragraphTag": "<br>+",
+      "filterTxt": "\\(本章完\\)",
+      "filterTag": "script",
+      "nextPage": "#link-next"
+    },
+    "crawl": {
+      "concurrency": 2,
+      "minInterval": 600,
+      "maxInterval": 1200
+    }
   }
 ]

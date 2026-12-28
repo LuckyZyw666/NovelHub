@@ -31,15 +31,15 @@ namespace TomatoDesktop
             var detail = await web.CoreWebView2.ExecuteScriptAsync("['.otherHint','#otherDetails','#otherJobs','#hubNotice'].map(s=>document.querySelector(s)?.textContent?.slice(0,200))");
             throw new Exception("Failed: " + expression + " : " + result + " " + detail);
         }
-        async Task TestOtherManagement()
+        async Task TestOtherManagement(int sourceCount)
         {
             var browser = web.CoreWebView2;
             await browser.ExecuteScriptAsync("location.hash='#status';document.querySelector('#sourceNames input').click()");
-            await Expect("document.querySelector('#sourceTotal').textContent.includes('12 / 13')");
+            await Expect("document.querySelector('#sourceTotal').textContent === '已启用 " + (sourceCount - 1) + " / " + sourceCount + "'");
             if (json.Deserialize<OtherState>(File.ReadAllText(StateFile)).disabled.Count != 1)
                 throw new Exception("Source preference not persisted");
             await browser.ExecuteScriptAsync("document.querySelector('#sourceNames input').click()");
-            await Expect("document.querySelector('#sourceTotal').textContent.includes('13 / 13')");
+            await Expect("document.querySelector('#sourceTotal').textContent === '已启用 " + sourceCount + " / " + sourceCount + "'");
             await Task.Delay(300);
             using (var file = File.Create(Path.Combine(testDir,"sources.png")))
                 await browser.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
@@ -128,7 +128,9 @@ namespace TomatoDesktop
                 "document.querySelector('#searchForm').requestSubmit(); window.openPreview=old; })()");
             await Expect("document.title === 'preview-123456789' && !document.getElementById('searchHint').textContent");
             await browser.ExecuteScriptAsync("document.querySelector('#others').click()");
-            await Expect("document.body.classList.contains('other') && document.querySelector('#otherSearch').offsetWidth > 0 && document.querySelector('#search').offsetWidth === 0 && document.querySelectorAll('#sourceNames span').length === 13");
+            int sourceCount = Sources().Length;
+            if (sourceCount < 16) throw new Exception("Missing bundled search sources");
+            await Expect("document.body.classList.contains('other') && document.querySelector('#otherSearch').offsetWidth > 0 && document.querySelector('#search').offsetWidth === 0 && document.querySelectorAll('#sourceNames span').length === " + sourceCount);
             await Task.Delay(400);
             using (var file = File.Create(Path.Combine(testDir,"other.png")))
                 await browser.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
@@ -136,11 +138,11 @@ namespace TomatoDesktop
             var firstLookup = lookup;
             await RunLookup(new OtherRequest { action = "check" });
             if (firstLookup != lookup || lookup.HasExited) throw new Exception("Lookup JVM was not reused");
-            await TestOtherManagement();
+            await TestOtherManagement(sourceCount);
             if (Environment.GetEnvironmentVariable("NOVELHUB_LIVE_TEST") == "1")
             {
                 await browser.ExecuteScriptAsync("document.querySelector('#otherQuery').value='西游记';document.querySelector('#otherSearch').requestSubmit()");
-                await Expect("document.querySelector('.otherHint').textContent.startsWith('已查询 13') && document.querySelector('#otherResults tbody').textContent.includes('西游记')",750);
+                await Expect("document.querySelector('.otherHint').textContent.startsWith('已查询 " + sourceCount + " 个书源') && document.querySelector('#otherResults tbody').textContent.includes('西游记')",750);
                 using (var file = File.Create(Path.Combine(testDir,"results.png")))
                     await browser.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
                 // Public search indexes vary. The direct URL exercises the same preview when this source is absent.

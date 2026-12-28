@@ -7,6 +7,8 @@ The upstream ARM64 release contains a private Official-API dependency.
 
 so-novel v1.12.1 (AGPL-3.0)
 https://github.com/freeok/so-novel/tree/v1.12.1
+Additional search rules adapted from so-novel v1.12.1 and v1.11.0 (AGPL-3.0).
+https://github.com/freeok/so-novel/tree/v1.11.0/bundle/rules
 Android adaptations: Kotlin rule parser, cache, queue, TXT and EPUB export.
 Modified source: https://github.com/LuckyZyw666/NovelHub/tree/android/android/other-engine
 See bundled AGPL-3.0.txt, Tomato-MIT.txt and so-novel-DISCLAIMER.md.

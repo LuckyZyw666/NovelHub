@@ -20,7 +20,13 @@ internal data class Book(val url: String, val title: String, val author: String,
 internal class Source(private val rule: JSONObject, private val http: OkHttpClient) {
     val name = rule.getString("name")
     val url = rule.getString("url")
+    // Some mobile layouts redirect POST searches to a different host, losing the form data.
+    private val userAgent = if (rule.optBoolean("desktopLayout"))
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
+    else "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
     private val home = url.toHttpUrl().newBuilder().scheme("https").port(443).build()
+    private val serialPageDelay = rule.optJSONObject("crawl")?.takeIf { it.optInt("concurrency") == 1 }
+        ?.optLong("minInterval") ?: 0L
     fun owns(value: String) = runCatching { checked(value); true }.getOrDefault(false)
 
     private fun checked(value: String): HttpUrl {
@@ -37,7 +43,7 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         repeat(5) { hop ->
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val request = Request.Builder().url(link).tag(key).header("Referer", home.toString())
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
+                .header("User-Agent", userAgent)
             if (search != null && hop == 0) {
                 if (search.has("cookies")) request.header("Cookie", search.getString("cookies"))
                 if (search.optString("method") == "post") {
@@ -84,7 +90,8 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
                 if (!owns(href) || a.text().isBlank()) continue
                 results[href] = json("url" to href, "sourceName" to name,
                     "bookName" to a.text().replace(Regex("^\\[[^]]*]"), ""),
-                    "author" to row.field(spec, "author"), "latestChapter" to row.field(spec, "latestChapter"))
+                    "author" to row.field(spec, "author").removePrefix("作者：").trim(),
+                    "latestChapter" to row.field(spec, "latestChapter"))
             }
         }
         parse(doc)
@@ -109,7 +116,7 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         val title = doc.field(book, "bookName").ifBlank { doc.meta("book_name") }
             .ifBlank { hint?.optString("bookName").orEmpty() }.ifBlank { doc.selectFirst("h1")?.text().orEmpty() }
         require(title.isNotBlank()) { "未找到书名" }
-        val author = doc.field(book, "author").ifBlank { doc.meta("author") }
+        val author = doc.field(book, "author").removePrefix("作者：").trim().ifBlank { doc.meta("author") }
             .ifBlank { hint?.optString("author").orEmpty() }
         val intro = doc.field(book, "intro").ifBlank { doc.selectFirst("meta[property=og:description]")?.attr("content").orEmpty() }
         val id = Regex(book.optString("url")).find(value.replace("https:", url.substringBefore(':') + ":"))
@@ -155,6 +162,7 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         val visited = hashSetOf<String>()
         while (visited.add(next)) {
             check(visited.size <= 30) { "正文分页异常" }
+            if (serialPageDelay > 0) Thread.sleep(serialPageDelay)
             val doc = page(next, key)
             val selector = spec.getString("content")
             val content = doc.select(selector.substringBefore('@'))
