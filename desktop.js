@@ -140,7 +140,9 @@ function setupSearch(section, resetResults) {
 
 document.addEventListener('DOMContentLoaded', () => {
   const $ = s => document.querySelector(s);
-  const send = text => window.chrome.webview.postMessage(text);
+  const send = hubBridge.post;
+  const android = hubBridge.platform === 'android';
+  document.body.classList.toggle('is-android', android);
   const button = (id, label, cmd) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -308,12 +310,15 @@ document.addEventListener('DOMContentLoaded', () => {
       submit.disabled = false;
     }
   }, true);
-  $('#appSelfUpdate').replaceWith(Object.assign(document.createElement('span'), {
+  if (android) {
+    $('#appUpdateCheck').parentElement.hidden = true;
+    $('#appUpdateBanner').hidden = true;
+  } else $('#appSelfUpdate').replaceWith(Object.assign(document.createElement('span'), {
     className:'small', textContent:'桌面版请通过整包升级。'
   }));
   $('#appUpdateCheck').textContent = '检查核心版本';
   const focusSearch = () => {
-    if (location.hash === '#search' && !document.body.classList.contains('other')) $('#q').focus();
+    if (!android && location.hash === '#search' && !document.body.classList.contains('other')) $('#q').focus();
   };
   window.addEventListener('hashchange', () => {
     syncNavCurrent();
@@ -322,7 +327,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (location.hash === '#history') refreshHistory().catch(() => {});
   });
   focusSearch();
-  $('#status .card').append(button('openLogs','配置与日志','logs'));
+  if (!android) $('#status .card').append(button('openLogs','配置与日志','logs'));
   $('#themeToggle').addEventListener('click', () => setTimeout(() => send('theme:' + document.documentElement.dataset.theme), 0));
   new MutationObserver(() => {
     for (const field of document.querySelectorAll('#configFullBody [data-key]:not([name])')) {
@@ -334,16 +339,17 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const input = $('input[data-key=save_path]');
     if (!input || $('#choosePath')) return;
+    if (android) { input.readOnly = true; return; }
     const pick = button('choosePath','选择文件夹','pick');
     pick.title = '保存配置后重启桌面版以刷新下载库';
     input.after(pick);
     input.placeholder = '默认保存在文档下的小说下载器 / 番茄小说';
   }).observe($('#configFullBody'), {childList:true, subtree:true});
-  window.chrome.webview.addEventListener('message', event => {
-    if (typeof event.data !== 'string') return;
+  hubBridge.onMessage(message => {
+    if (typeof message !== 'string') return;
     const input = $('input[data-key=save_path]');
     if (input) {
-      input.value = event.data;
+      input.value = message;
       $('#cfgFullMsg').textContent = '请保存配置并重启桌面版，以刷新下载库。';
     }
   });

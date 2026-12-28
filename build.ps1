@@ -55,7 +55,7 @@ Copy-Item -LiteralPath "$PSScriptRoot\使用说明.txt" -Destination $bundle
 $icon = "$root\assets\Tomato-downloader-ico.ico"
 Push-Location $PSScriptRoot
 try {
-    $resources = 'desktop.js', 'desktop.css', 'other.js', 'assets\landscape.jpg', 'assets\classics.jpg' |
+    $resources = 'bridge.js', 'desktop.js', 'desktop.css', 'other.js', 'assets\landscape.jpg', 'assets\classics.jpg' |
         ForEach-Object { "/resource:$_,$([IO.Path]::GetFileName($_))" }
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$exe" "/win32icon:$icon" /win32manifest:app.manifest @resources /reference:System.Web.Extensions.dll "/reference:$bundle\Microsoft.Web.WebView2.Core.dll" "/reference:$bundle\Microsoft.Web.WebView2.WinForms.dll" Core.cs Desktop.cs Smoke.cs OtherBooks.cs "$so\Build.cs"
     if ($LASTEXITCODE) { throw 'Desktop compilation failed' }

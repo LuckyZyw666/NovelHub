@@ -1,6 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
   const $ = s => document.querySelector(s);
-  const send = (action, body = {}) => chrome.webview.postMessage('so:' + JSON.stringify({action, ...body}));
+  const send = (action, body = {}) => hubBridge.post('so:' + JSON.stringify({action, ...body}));
   const main = $('.main-content');
   const sourceBar = document.createElement('div');
   sourceBar.id = 'sourceBar';
@@ -225,16 +225,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     for (const s of page.querySelectorAll('[data-page]')) s.hidden = s.dataset.page !== key;
     if (key === 'library') send('library');
-    if (key === 'search') q.focus();
+    if (key === 'search' && hubBridge.platform === 'desktop') q.focus();
   }
   const choose = useOther => {
     other = useOther;
     document.body.classList.toggle('other',other);
     $('#tomato').setAttribute('aria-pressed',!other);
     $('#others').setAttribute('aria-pressed',other);
-    open.onclick = () => other ? send('folder') : chrome.webview.postMessage('books');
+    open.onclick = () => other ? send('folder') : hubBridge.post('books');
     if (other) { send('state'); switchPage(); }
-    else if (location.hash === '#search') $('#q').focus();
+    else if (location.hash === '#search' && hubBridge.platform === 'desktop') $('#q').focus();
   };
   $('#tomato').onclick = () => choose(false);
   $('#others').onclick = () => choose(true);
@@ -430,8 +430,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (d.view !== undefined) location.hash = '#library';
     };
   }
-  chrome.webview.addEventListener('message', e => {
-    const {type,data,seq:reply} = e.data;
+  hubBridge.onMessage(message => {
+    const {type,data,seq:reply} = message;
     if (!type || (reply && reply !== seq)) return;
     if (type === 'notice') { notify(data); return; }
     if (type === 'error') {

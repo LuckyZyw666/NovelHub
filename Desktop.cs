@@ -188,7 +188,7 @@ namespace TomatoDesktop
                 string theme = File.Exists(themePath) ? File.ReadAllText(themePath).Trim() : "";
                 string init = "if (location.origin === '" + core.Origin + "' && window === top) {\n";
                 if (theme == "dark" || theme == "light") init += "localStorage.setItem('tnd.theme','" + theme + "');\n";
-                string script = Resource("desktop.js").Replace("/*STYLES*/", Resource("desktop.css"))
+                string script = Resource("bridge.js") + "\n" + Resource("desktop.js").Replace("/*STYLES*/", Resource("desktop.css"))
                     + "\n" + Resource("other.js");
                 await browser.AddScriptToExecuteOnDocumentCreatedAsync(init + script + "\n}");
                 if (closing) return;
