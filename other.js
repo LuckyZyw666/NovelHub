@@ -32,27 +32,42 @@ document.addEventListener('DOMContentLoaded', () => {
         </form>
         <div class="otherHint" role="status"></div>
       </div>
+      <details id="sourceIssues" hidden><summary></summary><ul></ul></details>
       <div id="otherResults" hidden>
-        <div class="resultHead"><strong>搜索结果</strong><select id="filterSource" aria-label="筛选书源"></select></div>
+        <div class="resultHead"><strong id="bookCount">搜索结果</strong><select id="filterSource" aria-label="筛选书源"></select></div>
         <div class="table-wrap"><table class="table">
           <thead><tr><th>书名</th><th>作者</th><th>书源</th><th>操作</th></tr></thead><tbody></tbody>
         </table></div>
       </div>
     </section>
-    <section data-page="jobs"><h2>下载任务</h2><div id="otherJobs"></div></section>
+    <section data-page="jobs"><h2>下载任务<button id="clearDone" disabled>清除已完成</button></h2>
+      <p id="pausedHint" class="k" hidden></p><div id="otherJobs"></div></section>
     <section data-page="library">
       <h2>下载库 <button id="reloadOther">刷新</button></h2><p class="otherPath k"></p>
+      <div class="resultHead libraryTools">
+        <input type="text" id="fileQuery" aria-label="搜索文件名或子目录" placeholder="搜索文件名或子目录…">
+        <select id="fileFormat" aria-label="筛选文件格式"><option value="">全部格式</option>
+          <option>TXT</option><option>EPUB</option><option>PDF</option></select>
+        <span id="fileCount" class="k" role="status"></span>
+      </div>
       <div class="table-wrap"><table class="table"><thead><tr><th>文件名</th><th>大小</th><th>修改时间</th><th>操作</th></tr></thead>
         <tbody id="otherFiles"></tbody></table></div>
     </section>
-    <section data-page="history"><h2>下载历史</h2><div id="otherHistory"></div></section>
+    <section data-page="history"><h2>下载历史<button id="clearHistory" disabled>清空历史</button></h2>
+      <div class="resultHead"><input type="text" id="historyQuery" aria-label="筛选下载历史" placeholder="搜索书名、书源或文件名…">
+        <span id="historyCount" class="k" role="status"></span></div><div id="otherHistory"></div></section>
     <section data-page="status">
       <h2>运行状态</h2>
       <div class="card"><div class="row"><span class="k">下载核心</span>
         <a href="https://github.com/freeok/so-novel" target="_blank" rel="noopener" class="link-primary">so-novel v1.12.1</a>
       </div><div class="row"><span class="k">保存目录</span><span class="otherPath"></span></div>
-      <div class="row"><span class="k">内置书源</span><span id="sourceTotal"></span></div>
-      <div id="sourceNames"></div><p class="k">书源由 so-novel 提供，实际可用性取决于各站点的访问情况。</p></div>
+      </div>
+      <div class="resultHead"><strong>搜索书源</strong><span id="sourceTotal" class="k"></span>
+        <button id="probeSources" class="primary">一键测活</button></div>
+      <p class="k">勾选参与下次搜索的书源。检测仅访问书源首页，实际搜索和下载还取决于解析规则。</p>
+      <p class="k" id="probeStatus" role="status"></p>
+      <div class="table-wrap"><table class="table"><thead><tr><th>参与搜索</th><th>域名</th><th>首页状态</th><th>耗时</th></tr></thead>
+        <tbody id="sourceNames"></tbody></table></div>
     </section>
     <section data-page="config"><h2>配置</h2>
       <div class="card">
@@ -62,6 +77,11 @@ document.addEventListener('DOMContentLoaded', () => {
         <p class="k">更改后自动保存，只影响其他小说的新任务。已下载的文件保留在原位置。</p>
       </div>
     </section>
+    <dialog id="confirmOther" aria-labelledby="confirmTitle">
+      <h3 id="confirmTitle"></h3><p>只移除记录，已下载的文件会保留。</p>
+      <form method="dialog" class="actions"><button value="cancel" autofocus>取消</button>
+        <button value="ok" class="danger-confirm">确认移除</button></form>
+    </dialog>
     <dialog id="otherDialog" aria-labelledby="detailHeading">
       <div class="dialogTitle"><h3 id="detailHeading">书籍详情</h3><button aria-label="关闭" id="hidePreview">×</button></div>
       <div id="otherDetails" aria-live="polite"></div>
@@ -111,6 +131,92 @@ document.addEventListener('DOMContentLoaded', () => {
     notice.textContent = msg;
     noticeTimer = setTimeout(() => notice.textContent = '', 5000);
   };
+  const confirmBox = $('#confirmOther');
+  function confirmAction(title, action, id) {
+    $('#confirmTitle').textContent = title;
+    confirmBox.returnValue = '';
+    confirmBox.onclose = () => { if (confirmBox.returnValue === 'ok') send(action,{id}); };
+    confirmBox.showModal();
+  }
+  $('#clearDone').onclick = () => confirmAction('清除所有已完成的任务？','clearDone');
+  $('#clearHistory').onclick = () => confirmAction('清空全部下载历史？','clearHistory');
+  function showHistory() {
+    const query = $('#historyQuery').value.toLowerCase().trim();
+    const list = (current.history || []).filter(j =>
+      [j.title,j.source,j.file].some(value => value?.toLowerCase().includes(query)));
+    $('#historyCount').textContent = list.length + ' 条记录';
+    renderJobs($('#otherHistory'),list,true);
+  }
+  $('#historyQuery').oninput = showHistory;
+
+  let files = [];
+  function showFiles() {
+    const query = $('#fileQuery').value.toLowerCase().trim(), format = $('#fileFormat').value;
+    const rows = [];
+    files.forEach((f,i) => {
+      if (!f.name.toLowerCase().includes(query) || (format && !f.name.toUpperCase().endsWith('.'+format))) return;
+      rows.push(`<tr><td>${val(f.name)}</td><td>${fmtBytes(f.bytes)}</td>
+        <td>${val(f.time)}</td><td><div class="file-actions">
+        <button class="sm" data-file="${i}" data-action="open">打开</button>
+        <button class="sm" data-file="${i}" data-action="locate">定位文件</button></div></td></tr>`);
+    });
+    $('#fileCount').textContent = rows.length + ' 个文件';
+    $('#otherFiles').innerHTML = rows.join('') || '<tr class="empty-row"><td colspan="4">' +
+      (files.length ? '没有符合条件的文件，请更换筛选条件。' : '暂无已下载的书籍') + '</td></tr>';
+  }
+  $('#fileQuery').oninput = showFiles;
+  $('#fileFormat').onchange = showFiles;
+  $('#otherFiles').onclick = event => {
+    const btn = event.target.closest('button[data-file]');
+    if (btn) send(btn.dataset.action,{query:files[btn.dataset.file].name});
+  };
+
+  let sourceList = [], tested = 0, reachable = 0;
+  function showSources(data) {
+    sourceList = data;
+    $('#sourceNames').innerHTML = data.map((item,i) => `<tr>
+      <td><label><input type="checkbox" name="source" data-source="${i}"><span>${val(item.name)}</span></label></td>
+      <td class="k">${val(new URL(item.url).hostname)}</td><td>未检测</td><td>—</td></tr>`).join('');
+    syncSources();
+  }
+  function syncSources() {
+    let enabled = 0;
+    for (const field of $('#sourceNames').querySelectorAll('input')) {
+      field.checked = !current.disabled?.includes(sourceList[field.dataset.source].url);
+      if (field.checked) enabled++;
+    }
+    $('#sourceTotal').textContent = '已启用 ' + enabled + ' / ' + sourceList.length;
+  }
+  $('#sourceNames').onchange = e => send('toggleSource',{url:sourceList[e.target.dataset.source].url});
+  $('#probeSources').onclick = () => {
+    tested = reachable = 0;
+    $('#probeSources').disabled = true;
+    $('#probeStatus').textContent = '正在检测书源首页…';
+    for (const row of $('#sourceNames').rows) {
+      row.cells[2].className = '';
+      row.cells[2].textContent = '检测中…';
+      row.cells[3].textContent = '—';
+    }
+    send('probe');
+  };
+  function probeResult(data) {
+    const row = $('#sourceNames').rows[sourceList.findIndex(s => s.url === data.url)];
+    if (!row) return;
+    if (data.ok) reachable++;
+    row.cells[2].className = data.ok ? 'available' : 'error';
+    const guide = {'HTTP 403':'拒绝访问','HTTP 404':'页面不存在','HTTP 429':'请求过于频繁'};
+    row.cells[2].textContent = guide[data.status] ? data.status + ' ' + guide[data.status] : data.status;
+    row.cells[3].textContent = data.ms + ' ms';
+    $('#probeStatus').textContent = '已检测 ' + (++tested) + ' / ' + sourceList.length + ' 个书源';
+  }
+
+  const choices = new Map();
+  function clearSearchExtras() {
+    choices.clear();
+    $('#sourceIssues').hidden = true;
+    $('#sourceIssues ul').replaceChildren();
+  }
+
   function switchPage() {
     if (!other) return;
     let key = location.hash.slice(1);
@@ -135,15 +241,17 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('hashchange',switchPage);
   const search = setupSearch(page.querySelector('[data-page="search"]'), () => {
     resetLookup();
+    clearSearchExtras();
     results.length = 0;
     seenUrls.clear();
     $('#otherResults tbody').replaceChildren();
     $('#otherResults').hidden = true;
   });
+  $('.otherHint').after($('#sourceIssues'));
   $('#reloadOther').onclick = () => send('library');
   $('#pickOther').onclick = () => send('pick');
   $('#otherFormat').onchange = e => send('format',{format:e.target.value});
-  for (const field of page.querySelectorAll('select, input[type=number]')) {
+  for (const field of page.querySelectorAll('select, input[type=number], input[type=text]')) {
     field.name = field.id;
     field.autocomplete = 'off';
   }
@@ -161,15 +269,34 @@ document.addEventListener('DOMContentLoaded', () => {
       if (title.includes(keyword) || author.includes(keyword)) return 2;
       return 3;
     };
-    // Preserve the selected book when another source inserts rows above it.
-    const focused = document.activeElement?.dataset.preview;
-    const items = results.filter(r => !filter.value || r.sourceName === filter.value)
-      .sort((a,b) => score(a)-score(b) || a.bookName.length-b.bookName.length);
-    $('#otherResults tbody').innerHTML = items.map(r =>
-      `<tr><td>${val(r.bookName)}</td><td>${val(r.author?.replace(/^作者[:：]\s*/,'') || '未知')}</td><td>${src(r.sourceName)}</td>
-        <td><button class="sm primary" data-preview="${r.index}">预览下载</button></td></tr>`).join('');
-    if (focused !== undefined) $('#otherResults [data-preview="' + focused + '"]')?.focus();
+    const groups = new Map();
+    const normalize = text => text.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+    for (const r of results) {
+      if (filter.value && r.sourceName !== filter.value) continue;
+      const title = (r.bookName || '').trim(), author = (r.author || '').replace(/^作者[:：]\s*/,'').trim();
+      const key = title && author && !['未知','未知作者'].includes(author)
+        ? JSON.stringify([normalize(title),normalize(author)]) : String(r.index);
+      if (!groups.has(key)) groups.set(key,{title,author,items:[],rank:score(r)});
+      groups.get(key).items.push(r);
+    }
+    const active = document.activeElement;
+    const focusId = active?.closest('#otherResults tr')?.dataset.group;
+    const sorted = [...groups.values()].sort((a,b) => a.rank-b.rank || a.title.length-b.title.length);
+    $('#bookCount').textContent = '搜索结果（' + sorted.length + ' 本）';
+    $('#otherResults tbody').innerHTML = sorted.map(({title,author,items}) => {
+      const first = items[0], selected = choices.get(first.index) ?? first.index;
+      const sources = items.length === 1 ? src(first.sourceName) :
+        `<select class="versions" name="edition" aria-label="选择书源，共 ${items.length} 个版本">
+          ${items.map(r => `<option value="${r.index}" ${r.index===selected?'selected':''}>${val(r.sourceName)}${r.latestChapter && r.latestChapter!=='/' ? ' / '+val(r.latestChapter) : ''}</option>`).join('')}
+        </select><small class="k">${items.length} 个版本</small>`;
+      return `<tr data-group="${first.index}"><td>${val(title)}</td><td>${val(author || '未知')}</td><td>${sources}</td>
+        <td><button class="sm primary" data-preview="${first.index}">预览下载</button></td></tr>`;
+    }).join('');
+    if (focusId) $('#otherResults tr[data-group="'+focusId+'"] '+(active.tagName==='SELECT'?'select':'button'))?.focus();
   }
+  $('#otherResults tbody').onchange = e => {
+    choices.set(Number(e.target.closest('tr').dataset.group), Number(e.target.value));
+  };
   filter.onchange = showResults;
   function resetLookup() {
     if (busy) send('stop');
@@ -186,7 +313,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   $('#otherResults').onclick = e => {
     const btn = e.target.closest('button[data-preview]');
-    const row = btn && results[btn.dataset.preview];
+    const row = btn && results[btn.closest('tr').querySelector('select')?.value ?? btn.dataset.preview];
     if (row) viewBook(row.url);
   };
   $('#otherSearch').onsubmit = e => {
@@ -200,6 +327,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (!query) return;
     if (/^https?:\/\//i.test(query)) { viewBook(query); return; }
+    clearSearchExtras();
     results.length = 0;
     seenUrls.clear();
     keyword = query.toLowerCase();
@@ -240,8 +368,12 @@ document.addEventListener('DOMContentLoaded', () => {
       <p>${history ? '完成的下载记录会自动保留在这里，方便重新预览或定位。' : '在搜索页选择书源并预览目录后，可将章节加入下载队列。'}</p>
       <button type="button" class="sm primary" data-go-search>去搜索小说</button>
     </div>`;
+    if (history && !list.length && current.history.length) {
+      el.innerHTML = '<p class="k">没有符合条件的记录，请更换关键词。</p>';
+      return;
+    }
     el.innerHTML = list.map((j,i) => {
-      const state = {running:'下载中',queued:'排队中',done:'已完成',partial:'已导出，存在缺章',failed:'失败',cancelled:'已取消'}[j.state];
+      const state = {paused:'等待恢复',running:'下载中',queued:'排队中',done:'已完成',partial:'已导出，存在缺章',failed:'失败',cancelled:'已取消'}[j.state];
       const total = j.end-j.start+1;
       const active = ['running','queued'].includes(j.state);
       const isConfirm = pendingCancelId === j.id;
@@ -254,10 +386,12 @@ document.addEventListener('DOMContentLoaded', () => {
         ${j.missing?.length ? '<details class="missing"><summary>查看失败章节（'+j.missing.length+' 章）</summary><p>第 '+val(j.missing.join('、'))+' 章</p></details>' : ''}
         ${active ? '<div class="progressRow"><progress aria-label="下载章节" value="'+j.done+'" max="'+total+'"></progress><span class="k jobProgress">'+j.done+' / '+total+'</span></div>' : ''}
         <div class="actions">
-        ${active ? `<button class="sm ${isConfirm ? 'danger-confirm' : ''}" data-cancel="${val(j.id)}">${isConfirm ? '确认取消？' : '取消任务'}</button>` :
+        ${j.state === 'paused' ? `<button class="sm" data-clear="${val(j.id)}">放弃任务</button>
+          <button class="sm primary" data-resume="${val(j.id)}">继续下载</button>` :
+          active ? `<button class="sm ${isConfirm ? 'danger-confirm' : ''}" data-cancel="${val(j.id)}">${isConfirm ? '确认取消？' : '取消任务'}</button>` :
           '<button class="sm" data-retry="'+i+'">重新预览</button>' +
           (j.file ? '<button class="sm primary" data-view>查看书库</button>' : '') +
-          (history ? '' : '<button class="sm" data-clear="'+val(j.id)+'">移除记录</button>')}
+          (history ? '<button class="sm" data-delete="'+val(j.id)+'">删除历史</button>' : '<button class="sm" data-clear="'+val(j.id)+'">移除记录</button>')}
         </div></article>`;
     }).join('') || emptyMarkup;
     el.onclick = e => {
@@ -287,13 +421,19 @@ document.addEventListener('DOMContentLoaded', () => {
           }, 3200);
         }
       }
-      if (d.clear) send('clear',{id:d.clear});
+      if (d.resume) send('resume',{id:d.resume});
+      if (d.delete) confirmAction('删除这条下载历史？','deleteHistory',d.delete);
+      if (d.clear) {
+        const paused = list.find(j => j.id === d.clear)?.state === 'paused';
+        confirmAction(paused ? '放弃这项未完成的下载？' : '移除这条任务记录？',paused ? 'cancel' : 'clear',d.clear);
+      }
       if (d.view !== undefined) location.hash = '#library';
     };
   }
   chrome.webview.addEventListener('message', e => {
     const {type,data,seq:reply} = e.data;
     if (!type || (reply && reply !== seq)) return;
+    if (type === 'notice') { notify(data); return; }
     if (type === 'error') {
       if (busy) search.finish(!!results.length);
       busy = false; goLabel();
@@ -302,6 +442,14 @@ document.addEventListener('DOMContentLoaded', () => {
       else notify(data);
     }
     if (type === 'results') {
+      if (data.issue) {
+        const issues = $('#sourceIssues');
+        const li = document.createElement('li');
+        li.textContent = data.source + '：' + data.issue;
+        issues.querySelector('ul').append(li);
+        issues.querySelector('summary').textContent = issues.querySelectorAll('li').length + ' 个书源请求异常';
+        issues.hidden = false;
+      }
       for (const item of data.items) {
         if (seenUrls.has(item.url)) continue;
         seenUrls.add(item.url);
@@ -336,10 +484,16 @@ document.addEventListener('DOMContentLoaded', () => {
       $('#otherFormat').value = data.format;
       $('#pickOther').disabled = data.busy;
       $('#pickOther').title = data.busy ? '任务完成后可以更改目录' : '';
-      const n = data.jobs.filter(j => ['running','queued'].includes(j.state)).length;
+      const n = data.jobs.filter(j => ['running','queued','paused'].includes(j.state)).length;
       $('#otherCount').textContent = n || '';
       renderJobs($('#otherJobs'),data.jobs,false);
-      renderJobs($('#otherHistory'),data.history,true);
+      const paused = data.jobs.filter(j => j.state === 'paused').length;
+      $('#pausedHint').hidden = !paused;
+      $('#pausedHint').textContent = '上次有 ' + paused + ' 项下载未完成。点击继续下载可复用已缓存章节。';
+      $('#clearDone').disabled = !data.jobs.some(j => j.state === 'done');
+      $('#clearHistory').disabled = !data.history.length;
+      showHistory();
+      syncSources();
     }
     if (type === 'progress') {
       const job = current.jobs?.find(j => j.id === data.id);
@@ -354,19 +508,13 @@ document.addEventListener('DOMContentLoaded', () => {
       if (job.failed) card.querySelector('.stateText').textContent = job.failed+' 章失败';
       else if (job.done === total) card.querySelector('.stateText').textContent = '正在合并';
     }
-    if (type === 'library') {
-      $('#otherFiles').innerHTML = data.map((f,i) => `<tr><td>${val(f.name)}</td><td>${fmtBytes(f.bytes)}</td>
-         <td>${val(f.time)}</td><td><button class="sm" data-file="${i}">定位文件</button></td></tr>`).join('') ||
-         '<tr class="empty-row"><td colspan="4">暂无已下载的书籍</td></tr>';
-      $('#otherFiles').onclick = event => {
-        const btn = event.target.closest('button[data-file]');
-        const file = btn && data[btn.dataset.file];
-        if (file) send('locate',{query:file.name});
-      };
-    }
-    if (type === 'sources') {
-      $('#sourceTotal').textContent = data.length + ' 个';
-      $('#sourceNames').innerHTML = data.map(item => '<span class="sourceTag" title="'+val(item.url)+'">'+val(item.name)+'</span>').join(' ');
+    if (type === 'library') { files = data; showFiles(); }
+    if (type === 'sources') showSources(data);
+    if (type === 'probeResult') probeResult(data);
+    if (type === 'probeDone') {
+      $('#probeSources').disabled = false;
+      $('#probeSources').textContent = '重新测活';
+      $('#probeStatus').textContent = '检测完成，' + reachable + ' / ' + sourceList.length + ' 个首页可访问。';
     }
   });
   new MutationObserver(() => {

@@ -996,11 +996,49 @@ body.other .main-content:has([data-page="search"]:not([hidden]) .recent:not([hid
   color: var(--info);
 }
 
-#sourceNames {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin: 14px 0 16px;
+#sourceNames td { padding-block: 6px; }
+#sourceNames label, .file-actions { display: flex; align-items: center; gap: 9px; }
+#sourceNames label { min-height: 38px; cursor: pointer; }
+#sourceNames .available { color: var(--success); }
+#sourceNames td:last-child { white-space: nowrap; }
+#sourceTotal, .libraryTools select { margin-right: auto; }
+#probeStatus { margin: 6px 0 14px; }
+#sourceIssues, #pausedHint {
+  background: var(--warning-bg);
+  color: var(--warning);
+  padding: 12px 16px;
+  font-size: 14px;
+  border-radius: var(--radius-sm);
+  margin: 12px 0;
+}
+#sourceIssues summary { cursor: pointer; }
+#sourceIssues ul { padding: 8px 0 0 20px; }
+#otherResults .versions {
+  display: block;
+  width: clamp(130px, 17vw, 230px);
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+#confirmOther {
+  margin: auto;
+  max-width: min(92vw, 420px);
+  padding: 24px;
+  background: var(--surface-elevated);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+#confirmOther::backdrop { background: var(--overlay-bg); }
+#confirmOther p { color: var(--text-secondary); margin-bottom: 20px; font-size: 14px; }
+#otherFiles td:first-child { min-width: 10em; }
+#otherFiles td:nth-child(2) { white-space: nowrap; }
+.jobHeader .stateText.is-paused { color: var(--warning); background: var(--warning-bg); }
+@media (max-width: 980px) {
+  .file-actions { flex-wrap: wrap; }
+  #sourceNames td { min-width: 7em; }
+  #sourceNames td:first-child { min-width: 11em; }
+  .libraryTools select { width: auto; }
 }
 
 .otherPath {
