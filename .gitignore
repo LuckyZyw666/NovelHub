@@ -19,3 +19,14 @@ WebView/
 logs/
 downloads/
 smoke-*/
+/android/**/build/
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+/android/app/src/main/jniLibs/
+__pycache__/
+.idea/
+*.keystore
+*.jks
+*.apk
+*.aab
