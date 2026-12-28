@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "NovelHub"
-include(":app")
+include(":app", ":other-engine")

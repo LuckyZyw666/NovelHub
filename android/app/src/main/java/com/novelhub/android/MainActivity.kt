@@ -9,11 +9,11 @@ import android.webkit.*
 import android.widget.TextView
 import androidx.core.view.WindowCompat
 import com.novelhub.android.bridge.AndroidBridge
-import com.novelhub.android.core.TomatoCoreRunner
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
-    private val core by lazy { TomatoCoreRunner(applicationContext) }
+    private val hub get() = application as Hub
+    private val core get() = hub.core
     private var browser: WebView? = null
 
     private lateinit var bridge: AndroidBridge
@@ -33,6 +33,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString("theme", message.substringAfter(':')).apply()
                 theme(message == "theme:dark")
             }
+            else -> if (message.startsWith("so:")) hub.dispatch(message.removePrefix("so:"))
         }
     }
 
@@ -72,6 +73,7 @@ class MainActivity : Activity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
         bridge = AndroidBridge(web, origin, ::receive)
+        hub.bridge = bridge
         web.addJavascriptInterface(bridge, "AndroidBridge")
         val style = prefs.getString("theme", null)
         if (style != null) theme(style == "dark")
@@ -125,8 +127,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (::bridge.isInitialized && hub.bridge === bridge) hub.bridge = null
         browser?.destroy()
-        thread { core.close() }
+        if (isFinishing) hub.commands.execute { if (hub.engine.running() == null) core.close() }
         super.onDestroy()
     }
 }

@@ -255,6 +255,11 @@ document.addEventListener('DOMContentLoaded', () => {
     field.name = field.id;
     field.autocomplete = 'off';
   }
+  if (hubBridge.platform === 'android') {
+    $('#otherFormat option[value="pdf"]').remove();
+    $('#fileFormat option:last-child').remove();
+    $('#pickOther').hidden = true;
+  }
   $('#outFormat').innerHTML = $('#otherFormat').innerHTML;
   function goLabel() {
     q.readOnly = busy;
@@ -471,7 +476,9 @@ document.addEventListener('DOMContentLoaded', () => {
         <div class="detailMeta"><span>${val(data.author || '未知作者')}</span>${src(data.source)}<span>共 ${data.count} 章</span></div>
         ${data.intro ? `<p class="intro">${val(data.intro.slice(0,220))}</p>` : ''}
         <details><summary>目录预览（前 ${data.titles.length} 章）</summary>
-        <ol>${data.titles.map(t => '<li>'+val(t)+'</li>').join('')}</ol></details>`;
+        <ol>${data.titles.map(t => '<li>'+val(t)+'</li>').join('')}</ol></details>
+        ${data.latest?.length ? '<h4>最新章节</h4><ol start="'+(data.count-data.latest.length+1)+'">'+
+          data.latest.map(t => '<li>'+val(t)+'</li>').join('')+'</ol>' : ''}`;
       form.hidden = false;
       $('#skipFailed').checked = false;
       $('#outFormat').value = current.format || 'epub';

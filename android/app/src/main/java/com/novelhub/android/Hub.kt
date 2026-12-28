@@ -1,0 +1,29 @@
+package com.novelhub.android
+
+import android.app.Application
+import com.novelhub.android.bridge.AndroidBridge
+import com.novelhub.android.core.TomatoCoreRunner
+import com.novelhub.engine.OtherBooksEngine
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
+
+class Hub : Application() {
+    val core by lazy { TomatoCoreRunner(this) }
+    val commands = Executors.newSingleThreadExecutor()
+    @Volatile var bridge: AndroidBridge? = null
+    val otherFolder by lazy { File(filesDir, "books/其他小说") }
+    val engine by lazy {
+        OtherBooksEngine(assets.open("rules/main.json").bufferedReader().use { it.readText() },
+            otherFolder, File(cacheDir, "chapters"), File(filesDir, "queue.json"),
+            { message -> bridge?.emit(message) })
+    }
+
+    fun dispatch(message: String) {
+        commands.execute {
+            runCatching { engine.handle(JSONObject(message)) }.onFailure {
+                bridge?.emit(JSONObject().put("type", "error").put("data", "书源加载失败"))
+            }
+        }
+    }
+}
