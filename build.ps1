@@ -35,8 +35,10 @@ function Get-VerifiedArtifact($name, $url, $sha, $dir = $cache) {
 }
 Get-VerifiedArtifact windows.tar.gz 'https://github.com/freeok/so-novel/releases/download/v1.12.1/sonovel-windows.tar.gz' '9E285746F633DF5A2F007B8279865346A798C9E39225BE6BA8A342FE53E40B71' $so
 Get-VerifiedArtifact source.zip 'https://codeload.github.com/freeok/so-novel/zip/refs/tags/v1.12.1' 'A3AFD89DBD76C91FF3BC126E356A9CEB46FE2FB6EC9B496ED1BD4C4488599E2F' $so
-tar.exe -xzf "$so\windows.tar.gz" -C $bundle SoNovel/runtime SoNovel/app.jar SoNovel/config.ini SoNovel/rules/main.json
+tar.exe -xzf "$so\windows.tar.gz" -C $bundle SoNovel/runtime SoNovel/app.jar SoNovel/config.ini
 if ($LASTEXITCODE) {throw 'Cannot extract so-novel runtime'}
+New-Item -ItemType Directory -Force -Path "$engine\rules" | Out-Null
+Copy-Item -LiteralPath "$root\android\app\src\main\assets\rules\main.json" -Destination "$engine\rules\main.json" -Force
 Expand-Archive -LiteralPath "$so\source.zip" -DestinationPath $so -Force
 Copy-Item "$so\so-novel-1.12.1\LICENSE" "$engine\AGPL-3.0.txt"
 Copy-Item -LiteralPath "$so\so-novel-1.12.1\bundle\DISCLAIMER.md","$PSScriptRoot\NovelWorker.java","$so\source.zip" -Destination $engine

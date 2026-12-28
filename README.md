@@ -1,6 +1,8 @@
 # NovelHub · 双源小说下载器
 
-Android ARM64 测试版见 [构建、签名与真机验收说明](android/README.md)。以下介绍 Windows 桌面版。
+[下载 Android 和 Windows 版本](https://github.com/LuckyZyw666/NovelHub/releases/latest) · [Android 使用、构建与签名说明](android/README.md)
+
+v1.1.0 新增 Android 支持。安卓用户请选择 ARM64 APK，Windows 用户可选 MSI 安装包或 ZIP 绿色包。下文介绍 Windows 桌面版。
 
 NovelHub 将两个已有的下载项目整合到同一个 Windows 桌面窗口中。顶部可以切换“番茄小说”和“其他小说”，切换时后台任务继续运行。两边分别管理书库、任务、历史和配置。
 
@@ -24,9 +26,10 @@ NovelHub 将两个已有的下载项目整合到同一个 Windows 桌面窗口�
 ## 下载来源
 
 - 番茄小说使用原项目的 Win64 v2.5.3 核心。窗口通过会话密码访问绑定在本机的随机端口，沿用上游 Web UI 和下载功能。
-- 其他小说使用 [so-novel v1.12.1](https://github.com/freeok/so-novel/releases/tag/v1.12.1) 的 app.jar、默认 main.json 和配套 Java 运行时。NovelWorker.java 直接调用搜索、目录、正文和合并组件，通过标准输入输出与窗口通信，不启动第二个 Web 服务。仅匹配默认规则内的书源，不配置外部代理或验证绕过服务。
+- 其他小说使用 [so-novel v1.12.1](https://github.com/freeok/so-novel/releases/tag/v1.12.1) 的 app.jar 和配套 Java 运行时。Windows 和 Android 共用仓库内的 [main.json](android/app/src/main/assets/rules/main.json)，在原有 13 个书源上新增笔趣屋、速读谷和燃文小说网。NovelWorker.java 直接调用搜索、目录、正文和合并组件，通过标准输入输出与窗口通信，不启动第二个 Web 服务。仅匹配内置规则中的书源，不配置外部代理或验证绕过服务。
+- 新增规则参考了 so-novel 的 [v1.12.1 备用书源](https://github.com/freeok/so-novel/tree/v1.12.1/bundle/rules)和 [v1.11.0 燃文规则](https://github.com/freeok/so-novel/blob/v1.11.0/bundle/rules/main.json)，并按各站实际页面调整。部分站点有地区或请求频率限制。燃文小说网在测试网络中出现过 Java 客户端连接中断，若持续报错可在“运行状态”取消勾选。
 - “其他小说”首次查询时启动 Java 进程，后续搜索和预览复用该进程。取消查询会中断当前请求，应用退出时关闭进程。加入队列时保存预览的目录和书籍信息，每个下载任务在独立进程和临时目录中合并，按加入顺序写入书库。同名文件自动编号。
-- 在“其他小说 → 运行状态”中可一键检测 13 个内置书源的首页响应和耗时。检测包含未勾选的书源，首页可访问不保证搜索、目录或正文解析成功。取消勾选后，下次关键词搜索会跳过该站，仍可使用已知链接和已有任务。搜索结果按书名和作者合并，可在书源栏切换版本。作者不明的结果分开显示。
+- 在“其他小说 → 运行状态”中可一键检测 16 个内置书源的首页响应和耗时。检测包含未勾选的书源，首页可访问不保证搜索、目录或正文解析成功。取消勾选后，下次关键词搜索会跳过该站，仍可使用已知链接和已有任务。每个书源最多返回 100 条结果，按书名和作者合并，可在书源栏切换版本。作者不明的结果分开显示。
 - 搜索时可展开书源异常列表，查看访问受限、页面不存在、请求频繁、证书异常等提示。章节遇到 HTTP 4xx 时不重复请求，其他可重试的失败按书源或配置指定的次数重试，等待时间逐次加倍。默认仅在所选章节全部成功后导出。预览时可单独勾选允许导出缺章文件，文件名带有 `[缺章]`，失败章号可在任务和历史中查看。全部失败时不会生成文件。
 - 已成功的章节以明文缓存在 `%LOCALAPPDATA%\NovelHub\cache`，按书籍链接和导出格式隔离。缓存有效期为 7 天，查询进程启动时清理过期条目。重新预览并提交相同格式的任务时，章节序号、链接和标题均未变化的有效缓存可直接复用。若原站修改了正文但这些信息没变，可退出应用后清空该目录，再重新下载。
 - 格式、路径、书源开关、未完成任务和最近 300 条历史保存在 `%LOCALAPPDATA%\NovelHub\other.json`，待恢复的书籍目录快照保存在同级 `queue` 目录。退出会中断当前下载，重启后可在“下载任务”中选择继续或放弃。继续时沿用之前的目录、范围和格式，若需要最新目录请重新预览。主动取消的任务不会恢复。
@@ -46,6 +49,6 @@ Windows x64，PowerShell 7，.NET Framework 4.8、WebView2 和 JDK 21。按需�
 
 ## 许可文件
 
-构建产物随附番茄项目的 MIT 声明、[msedge-tts 许可](licenses/msedge-tts-LICENSE.txt) 和 WebView2 许可。SoNovel 目录保留原始 AGPL-3.0 许可、免责声明及对应版本的上游源码压缩包。[Java 适配程序](NovelWorker.java) 标注为 AGPL-3.0-or-later，源码一并提供。Java 运行时附有自身的 legal 和 NOTICE 文件。本地打包产物未做数字签名。
+构建产物随附番茄项目的 MIT 声明、[msedge-tts 许可](licenses/msedge-tts-LICENSE.txt) 和 WebView2 许可。SoNovel 目录保留原始 AGPL-3.0 许可、免责声明及对应版本的上游源码压缩包。[Java 适配程序](NovelWorker.java) 标注为 AGPL-3.0-or-later，源码一并提供。Java 运行时附有自身的 legal 和 NOTICE 文件。Windows 安装包和绿色包未做数字签名，Android 发布 APK 已签名。
 
 各上游许可分别适用于对应组件。本仓库暂未为其余新增代码选择统一授权，公开分发前还需核对完整组合的授权范围和对应源码要求。

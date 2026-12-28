@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" Name="小说下载器 · 双源版" Language="2052" Codepage="936" Version="1.0.0"
+  <Product Id="*" Name="小说下载器 · 双源版" Language="2052" Codepage="936" Version="1.1.0"
            Manufacturer="NovelHub" UpgradeCode="688F29F0-6CE4-41D5-9158-02B391649E23">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" SummaryCodepage="936"/>
     <MajorUpgrade DowngradeErrorMessage="已安装更新版本。" AllowSameVersionUpgrades="yes"/>
