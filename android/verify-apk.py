@@ -8,6 +8,10 @@ def check(ok, message):
     if not ok:
         raise ValueError(message)
 
+def web_text(data):
+    # Git may restore CRLF in a Windows checkout of the same source revision.
+    return data.replace(b"\r\n", b"\n")
+
 with zipfile.ZipFile(sys.argv[1]) as apk:
     check(apk.testzip() is None, "Invalid ZIP checksum")
     libs = [name for name in apk.namelist() if name.startswith("lib/") and name.endswith(".so")]
@@ -16,9 +20,9 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     check(hashlib.sha256(apk.read("assets/rules/main.json")).hexdigest() ==
           "9ffaf5324138a7f62cf567175ef8a8d26af3037d42ee5bb772093a201625e92e", "Rules differ")
     for name in ["desktop.js", "desktop.css", "bridge.js", "other.js", "books.svg"]:
-        check(apk.read("assets/web/" + name) == (HERE.parent / name).read_bytes(), name)
+        check(web_text(apk.read("assets/web/" + name)) == web_text((HERE.parent / name).read_bytes()), name)
     for name in ["mobile.css", "android.js"]:
-        check(apk.read("assets/web/" + name) == (HERE / "app/src/main/assets/web" / name).read_bytes(), name)
+        check(web_text(apk.read("assets/web/" + name)) == web_text((HERE / "app/src/main/assets/web" / name).read_bytes()), name)
     for name in ["Tomato-MIT.txt", "AGPL-3.0.txt", "so-novel-DISCLAIMER.md", "SOURCE.txt"]:
         check(apk.getinfo("assets/licenses/" + name).file_size > 0, name)
     check(not any(n.lower().endswith((".jks", ".p12", ".dpapi", ".keystore")) for n in apk.namelist()),

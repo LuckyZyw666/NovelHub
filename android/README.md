@@ -1,6 +1,8 @@
 # NovelHub Android 1.0.0-alpha01
 
-本分支支持 ARM64 手机，最低 API 26，目标 API 35。需要支持现代 JavaScript 和 HTML dialog 的 Android System WebView。当前版本供本地测试，尚未完成 Android 真机验收。
+支持 ARM64 手机，最低 Android 8.0（API 26），目标 API 35。需要支持现代 JavaScript 和 HTML dialog 的 Android System WebView。
+
+[NovelHub v1.1.0](https://github.com/LuckyZyw666/NovelHub/releases/tag/v1.1.0) 提供已通过真机测试的签名包 `NovelHub-1.0.0-alpha01-arm64-v8a.apk`。本次直接发布测试通过的文件，Android 系统中显示的应用版本为 1.0.0-alpha01。
 
 ## 构建
 
@@ -50,13 +52,13 @@ python android/smoke-core.py
 
 离线引擎测试覆盖搜索、分页预览、缓存复用、重试、选章、取消、重名、XML 解析和 1,001 章导出。手机布局测试覆盖 360、390、412 三种宽度及浅色、深色两种主题。
 
-### 待真机验收
+### 真机回归测试清单
 
 在 Android 10、12、14、15 的 ARM64 设备上核对以下项目。
 
 - 从签名 APK 冷启动，验证双源搜索、预览、选章和完成通知。对有权获取的内容进行测试。
 - 锁屏至少 5 分钟，检查进度、取消、弱网、断网后恢复、通知拒绝和返回手势。
 - 检查公共目录、重复文件名、第三方阅读器打开及分享。记录长书的峰值内存与电池消耗。
-- 确认签名更新安装保留应用数据。以上检查完成前不公开发布。
+- 确认签名更新安装保留应用数据。
 
 APK 内的 assets/licenses 包含 [Tomato MIT](../licenses/Tomato-MIT.txt)、[AGPL-3.0](../licenses/AGPL-3.0.txt)、so-novel 免责声明及修改源码链接。公开分发时应同时提供与该构建匹配的源码。

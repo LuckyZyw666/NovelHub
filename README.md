@@ -1,6 +1,8 @@
 # NovelHub · 双源小说下载器
 
-Android ARM64 测试版见 [构建、签名与真机验收说明](android/README.md)。以下介绍 Windows 桌面版。
+[下载 Android 和 Windows 版本](https://github.com/LuckyZyw666/NovelHub/releases/latest) · [Android 使用、构建与签名说明](android/README.md)
+
+v1.1.0 新增 Android 支持。安卓用户请选择 ARM64 APK，Windows 用户可选 MSI 安装包或 ZIP 绿色包。下文介绍 Windows 桌面版。
 
 NovelHub 将两个已有的下载项目整合到同一个 Windows 桌面窗口中。顶部可以切换“番茄小说”和“其他小说”，切换时后台任务继续运行。两边分别管理书库、任务、历史和配置。
 
@@ -46,6 +48,6 @@ Windows x64，PowerShell 7，.NET Framework 4.8、WebView2 和 JDK 21。按需�
 
 ## 许可文件
 
-构建产物随附番茄项目的 MIT 声明、[msedge-tts 许可](licenses/msedge-tts-LICENSE.txt) 和 WebView2 许可。SoNovel 目录保留原始 AGPL-3.0 许可、免责声明及对应版本的上游源码压缩包。[Java 适配程序](NovelWorker.java) 标注为 AGPL-3.0-or-later，源码一并提供。Java 运行时附有自身的 legal 和 NOTICE 文件。本地打包产物未做数字签名。
+构建产物随附番茄项目的 MIT 声明、[msedge-tts 许可](licenses/msedge-tts-LICENSE.txt) 和 WebView2 许可。SoNovel 目录保留原始 AGPL-3.0 许可、免责声明及对应版本的上游源码压缩包。[Java 适配程序](NovelWorker.java) 标注为 AGPL-3.0-or-later，源码一并提供。Java 运行时附有自身的 legal 和 NOTICE 文件。Windows 安装包和绿色包未做数字签名，Android 发布 APK 已签名。
 
 各上游许可分别适用于对应组件。本仓库暂未为其余新增代码选择统一授权，公开分发前还需核对完整组合的授权范围和对应源码要求。

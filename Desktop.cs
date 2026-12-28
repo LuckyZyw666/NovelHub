@@ -12,7 +12,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly:AssemblyTitle("小说下载器 · 双源版")]
 [assembly:AssemblyProduct("NovelHub")]
-[assembly:AssemblyVersion("1.0.0.0")]
+[assembly:AssemblyVersion("1.1.0.0")]
 
 namespace TomatoDesktop
 {
