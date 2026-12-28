@@ -9,9 +9,23 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketException
 import java.net.URLEncoder
+import java.net.UnknownHostException
+import java.security.cert.CertificateException
 import java.util.Base64
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+
+internal class SourceHttpException(val code: Int, message: String, val retryAfterMs: Long? = null) : IOException(message)
+
+internal fun httpErrorMessage(code: Int): String = when (code) {
+    403 -> "HTTP 403，书源拒绝访问，请更换书源"
+    404 -> "HTTP 404，页面不存在，请检查链接或换源"
+    429 -> "HTTP 429，访问过于频繁，请稍后再试"
+    else -> "HTTP $code，书源响应异常，请稍后重试或换源"
+}
 
 internal data class Chapter(val title: String, val url: String)
 internal data class Book(val url: String, val title: String, val author: String, val intro: String,
@@ -25,18 +39,58 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
     else "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
     private val home = url.toHttpUrl().newBuilder().scheme("https").port(443).build()
-    private val serialPageDelay = rule.optJSONObject("crawl")?.takeIf { it.optInt("concurrency") == 1 }
-        ?.optLong("minInterval") ?: 0L
+    private val crawl = rule.optJSONObject("crawl")
+    val concurrency: Int = (crawl?.optInt("concurrency", DEFAULT_CONCURRENCY) ?: DEFAULT_CONCURRENCY)
+        .coerceIn(1, MAX_CONCURRENCY)
+    private val minIntervalMs: Long = (crawl?.optLong("minInterval", 0L) ?: 0L).coerceAtLeast(0L)
+    private val paceLock = Any()
+    private var lastReserved = false
+    private var nextRequestAtNs = 0L
     fun owns(value: String) = runCatching { checked(value); true }.getOrDefault(false)
+
+    private fun pace() {
+        if (minIntervalMs <= 0L) return
+        val waitNs = synchronized(paceLock) {
+            val now = System.nanoTime()
+            val start = if (lastReserved && nextRequestAtNs - now > 0L) nextRequestAtNs else now
+            lastReserved = true
+            nextRequestAtNs = start + TimeUnit.MILLISECONDS.toNanos(minIntervalMs)
+            start - now
+        }
+        if (waitNs > 0L) {
+            Thread.sleep(waitNs / 1_000_000L, (waitNs % 1_000_000L).toInt())
+        }
+    }
 
     private fun checked(value: String): HttpUrl {
         val link = value.toHttpUrl()
-        require(link.host == home.host && link.username.isEmpty() && link.password.isEmpty() &&
+        require(link.host == home.host) { "跨域名跳转不支持（${link.host}）" }
+        require(link.username.isEmpty() && link.password.isEmpty() &&
             link.port == link.defaultPortCompat()) { "书源地址不匹配" }
         return link.newBuilder().scheme("https").port(443).fragment(null).build()
     }
 
     private fun HttpUrl.defaultPortCompat() = if (isHttps) 443 else 80
+
+    private fun networkErrorMessage(e: IOException): String {
+        var cause: Throwable? = e
+        while (cause != null) {
+            when (cause) {
+                is SSLException, is CertificateException -> return "证书或 TLS 连接异常"
+                is InterruptedIOException -> return "连接书源超时"
+                is UnknownHostException -> return "域名解析失败"
+                is SocketException -> return "连接中断"
+            }
+            cause = cause.cause
+        }
+        return e.message?.takeIf { it.isNotBlank() && it != "Canceled" } ?: "网络请求失败"
+    }
+
+    private fun parseRetryAfterMs(header: String?): Long? {
+        val seconds = header?.trim()?.toLongOrNull() ?: return null
+        if (seconds <= 0L) return null
+        return TimeUnit.SECONDS.toMillis(seconds).coerceAtMost(15_000L)
+    }
 
     private fun page(value: String, key: Any, search: JSONObject? = null, keyword: String = ""): Document {
         var link = checked(value)
@@ -54,12 +108,23 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
                     request.post(form.build())
                 }
             }
-            http.newCall(request.build()).execute().use { response ->
-                if (response.isRedirect) {
-                    link = checked(checkNotNull(link.resolve(response.header("Location").orEmpty())).toString())
+            val call = http.newCall(request.build())
+            val response = try {
+                call.execute()
+            } catch (e: IOException) {
+                if (call.isCanceled() || Thread.currentThread().isInterrupted) throw e
+                throw IOException(networkErrorMessage(e), e)
+            }
+            response.use { res ->
+                if (res.isRedirect) {
+                    val target = link.resolve(res.header("Location").orEmpty()) ?: error("重定向地址无效")
+                    link = checked(target.toString())
                 } else {
-                    if (!response.isSuccessful) throw IOException("HTTP " + response.code)
-                    val body = checkNotNull(response.body)
+                    if (!res.isSuccessful) {
+                        val retryAfter = if (res.code == 429) parseRetryAfterMs(res.header("Retry-After")) else null
+                        throw SourceHttpException(res.code, httpErrorMessage(res.code), retryAfter)
+                    }
+                    val body = checkNotNull(res.body)
                     val stream = body.source()
                     check(!stream.request(5L * 1024 * 1024)) { "网页过大" }
                     return Jsoup.parse(body.byteStream(), body.contentType()?.charset()?.name(), link.toString())
@@ -162,7 +227,7 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         val visited = hashSetOf<String>()
         while (visited.add(next)) {
             check(visited.size <= 30) { "正文分页异常" }
-            if (serialPageDelay > 0) Thread.sleep(serialPageDelay)
+            pace()
             val doc = page(next, key)
             val selector = spec.getString("content")
             val content = doc.select(selector.substringBefore('@'))
@@ -193,7 +258,15 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
     }
 
     companion object {
-        fun client() = OkHttpClient.Builder().followRedirects(false)
-            .callTimeout(15, TimeUnit.SECONDS).build()
+        private const val DEFAULT_CONCURRENCY = 2
+        private const val MAX_CONCURRENCY = 4
+
+        fun client() = OkHttpClient.Builder()
+            .followRedirects(false)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+            .build()
     }
 }

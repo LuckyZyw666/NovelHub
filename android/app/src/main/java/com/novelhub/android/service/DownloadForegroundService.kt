@@ -25,6 +25,7 @@ class DownloadForegroundService : Service() {
 
     private val hub get() = application as Hub
     private val worker = Executors.newSingleThreadScheduledExecutor()
+    private val exporter = Executors.newSingleThreadExecutor()
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private lateinit var lock: PowerManager.WakeLock
     @Volatile private var lastStart = 0
@@ -35,8 +36,9 @@ class DownloadForegroundService : Service() {
     private var tomatoFailures = 0
     private var tomatoHadDone = false
     private var tomatoError = false
-    private var exportError = false
-    private var published = 0
+    @Volatile private var exporting = false
+    @Volatile private var exportError = false
+    @Volatile private var published = 0
     private var lastNotificationKey = ""
 
     override fun onBind(intent: Intent?) = null
@@ -250,20 +252,49 @@ class DownloadForegroundService : Service() {
             }
             return
         }
+        if (exporting) return
         if (stopId != lastStart) return
         if (++idle < MAX_IDLE_TICKS) return
-        if (tomato && tomatoHadDone) publish(hub.core.books)
-        if (other) publish(hub.otherFolder)
-        finish(when {
-            exportError -> "导出异常，请在应用书库中查看"
-            tomatoError -> "无法读取番茄下载进度，请打开书库检查"
-            published > 0 -> "下载完成，已保存 $published 个文件到 Download/NovelHub"
-            else -> "任务已结束，点击查看书库"
-        }, stopId)
+        val exportTomato = tomato && tomatoHadDone
+        val exportOther = other
+        if (!exportTomato && !exportOther) {
+            finish(completionText(), stopId)
+            return
+        }
+        startExport(stopId, exportTomato, exportOther)
+    }
+
+    private fun completionText() = when {
+        exportError -> "导出异常，请在应用书库中查看"
+        tomatoError -> "无法读取番茄下载进度，请打开书库检查"
+        published > 0 -> "下载完成，已保存 $published 个文件到 Download/NovelHub"
+        else -> "任务已结束，点击查看书库"
+    }
+
+    private fun startExport(stopId: Int, exportTomato: Boolean, exportOther: Boolean) {
+        exporting = true
+        updateNotification("正在导出到 Download/NovelHub…", "完成后即可在系统文件管理器查看", null, ongoing = true)
+        exporter.execute {
+            try {
+                if (exportTomato) publish(hub.core.books)
+                if (exportOther) publish(hub.otherFolder)
+            } finally {
+                exporting = false
+                if (!worker.isShutdown) runCatching {
+                    worker.execute {
+                        if (lastStart == stopId && idle >= MAX_IDLE_TICKS) finish(completionText(), stopId)
+                    }
+                }
+            }
+        }
     }
 
     private fun publish(folder: File) {
-        runCatching { published += BookStore.publish(this, folder) }.onFailure { exportError = true }
+        runCatching {
+            val result = BookStore.publishAll(this, folder)
+            published += result.exported
+            if (result.failed > 0) exportError = true
+        }.onFailure { exportError = true }
     }
 
     private fun finish(text: String, stopId: Int) {
@@ -278,6 +309,7 @@ class DownloadForegroundService : Service() {
 
     override fun onDestroy() {
         worker.shutdownNow()
+        exporter.shutdown()
         if (::lock.isInitialized && lock.isHeld) lock.release()
         foreground = false
         hub.downloading = false

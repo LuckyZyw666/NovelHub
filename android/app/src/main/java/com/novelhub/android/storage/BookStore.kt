@@ -12,6 +12,8 @@ import androidx.core.content.FileProvider
 import java.io.File
 
 object BookStore {
+    data class PublishResult(val exported: Int, val failed: Int)
+
     private val types = mapOf("txt" to "text/plain", "epub" to "application/epub+zip",
         "pdf" to "application/pdf", "mp3" to "audio/mpeg", "wav" to "audio/wav")
 
@@ -28,35 +30,42 @@ object BookStore {
     }
 
     // Publish only finished files. The private original remains available for offline reading.
-    fun publish(context: Context, folder: File): Int {
-        if (Build.VERSION.SDK_INT < 29) return 0
+    fun publish(context: Context, folder: File): Int = publishAll(context, folder).exported
+
+    fun publishAll(context: Context, folder: File): PublishResult {
+        if (Build.VERSION.SDK_INT < 29) return PublishResult(0, 0)
         val resolver = context.contentResolver
         val records = context.getSharedPreferences("exports", Context.MODE_PRIVATE)
         var count = 0
+        var failed = 0
         folder.walkTopDown().onEnter { !it.name.startsWith(".") && it.canonicalFile == it }.forEach { file ->
             val mime = types[file.extension.lowercase()] ?: return@forEach
             if (!file.isFile || file.length() == 0L || file.canonicalFile != file) return@forEach
             val stamp = "${file.length()}-${file.lastModified()}"
             if (records.getString(file.path, null) == stamp) return@forEach
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/NovelHub/" + folder.name + "/")
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
             try {
-                checkNotNull(resolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }
-                values.clear()
-                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                check(resolver.update(uri, values, null, null) == 1)
-                records.edit().putString(file.path, stamp).apply()
-                count++
-            } catch (e: Exception) {
-                resolver.delete(uri, null, null)
-                throw e
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/NovelHub/" + folder.name + "/")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+                try {
+                    checkNotNull(resolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }
+                    values.clear()
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    check(resolver.update(uri, values, null, null) == 1)
+                    records.edit().putString(file.path, stamp).apply()
+                    count++
+                } catch (e: Exception) {
+                    resolver.delete(uri, null, null)
+                    throw e
+                }
+            } catch (_: Exception) {
+                failed++
             }
         }
-        return count
+        return PublishResult(count, failed)
     }
 }

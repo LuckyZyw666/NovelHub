@@ -7,6 +7,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -106,5 +107,164 @@ class EngineTest {
         }
         dir.deleteRecursively()
     }
+    @Test fun concurrencyOrderingAndErrors() {
+        val dir = Files.createTempDirectory("novelhub-opt").toFile()
+        try {
+            val rules = """[{"name":"并发源","url":"http://test.example/",
+                "crawl":{"concurrency":3},
+                "search":{"url":"http://test.example/search?q=%s","method":"get","result":"article","bookName":"a","author":"i"},
+                "book":{},"toc":{"item":"li a"},
+                "chapter":{"content":"#body","filterTxt":"广告"}}]"""
+            val url = "https://test.example/book"
+            val inFlight = AtomicInteger()
+            val peak = AtomicInteger()
+            val hits403 = AtomicInteger()
+            val hits429 = AtomicInteger()
+            val events = LinkedBlockingQueue<JSONObject>()
+            fun await(type: String, state: String = ""): JSONObject {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
+                while (System.nanoTime() < deadline) {
+                    val event = events.poll(12, TimeUnit.SECONDS) ?: error("missing $type")
+                    if (event.getString("type") == "error") error(event.toString())
+                    if (event.getString("type") != type) continue
+                    if (state.isEmpty()) return event
+                    val job = event.getJSONObject("data").getJSONArray("jobs").objectsLast()
+                    if (job.getString("state") == state) return job
+                }
+                error("missing $state")
+            }
+            val client = Source.client().newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                val body = when (path) {
+                    "/book" -> (1..6).joinToString("") { "<li><a href='/c$it'>第$it 章</a></li>" }
+                    else -> {
+                        val now = inFlight.incrementAndGet()
+                        peak.accumulateAndGet(now, Math::max)
+                        try { Thread.sleep(120) } finally { inFlight.decrementAndGet() }
+                        "<div id=body>正文$path</div>"
+                    }
+                }
+                Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(body.toResponseBody()).build()
+            }.build()
+            val folder = dir.resolve("books")
+            OtherBooksEngine(rules, folder, dir.resolve("cache"), dir.resolve("state.json"), { events.offer(it) }, client).use { e ->
+                e.handle(json("action" to "preview", "url" to url))
+                await("preview")
+                e.handle(json("action" to "download", "url" to url, "format" to "txt", "start" to 1, "end" to 6))
+                val done = await("state", "done")
+                assertTrue("expected concurrency > 1, got ${peak.get()}", peak.get() >= 2)
+                val txt = folder.resolve(done.getString("file")).readText()
+                val order = (1..6).map { txt.indexOf("正文/c$it") }
+                assertEquals(order.sorted(), order)
+            }
+            val errRules = """[{"name":"错误源","url":"http://test.example/",
+                "crawl":{"concurrency":1},
+                "search":{"url":"http://test.example/search?q=%s","method":"get","result":"article","bookName":"a","author":"i"},
+                "book":{},"toc":{"item":"li a"},"chapter":{"content":"#body","filterTxt":"广告"}}]"""
+            val stateFile = dir.resolve("err.json")
+            val errEvents = LinkedBlockingQueue<JSONObject>()
+            val errClient = Source.client().newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                when (req.url.encodedPath) {
+                    "/book2" -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("<li><a href='/c403'>禁</a></li><li><a href='/c429'>限</a></li>".toResponseBody()).build()
+                    "/c403" -> {
+                        hits403.incrementAndGet()
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                            .code(403).message("Forbidden").body("".toResponseBody()).build()
+                    }
+                    "/c429" -> {
+                        if (hits429.incrementAndGet() == 1) Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                            .code(429).message("Too Many Requests").header("Retry-After", "1")
+                            .body("".toResponseBody()).build()
+                        else Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body("<div id=body>限流恢复</div>".toResponseBody()).build()
+                    }
+                    else -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("<div id=body>ok</div>".toResponseBody()).build()
+                }
+            }.build()
+            OtherBooksEngine(errRules, dir.resolve("errBooks"), dir.resolve("errCache"), stateFile, { errEvents.offer(it) }, errClient).use { e ->
+                e.handle(json("action" to "preview", "url" to "https://test.example/book2"))
+                var previewed = false
+                while (!previewed) previewed = errEvents.poll(5, TimeUnit.SECONDS)?.getString("type") == "preview"
+                e.handle(json("action" to "download", "url" to "https://test.example/book2",
+                    "format" to "txt", "start" to 1, "end" to 2, "skipFailed" to true))
+                var partial = false
+                while (!partial) {
+                    val ev = errEvents.poll(8, TimeUnit.SECONDS) ?: error("missing partial")
+                    if (ev.getString("type") == "state") {
+                        partial = ev.getJSONObject("data").getJSONArray("jobs").objectsLast().optString("state") == "partial"
+                    }
+                }
+                assertEquals(1, hits403.get())
+                assertEquals(2, hits429.get())
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun snapshotResumeAndCorruptState() {
+        val dir = Files.createTempDirectory("novelhub-snap").toFile()
+        try {
+            val tocHits = AtomicInteger()
+            val url = "https://test.example/book"
+            val rules = """[{"name":"甲","url":"http://test.example/",
+                "crawl":{"concurrency":1},
+                "search":{"url":"http://test.example/search?q=%s","method":"get","result":"article","bookName":"a","author":"i"},
+                "book":{},"toc":{"item":"li a"},"chapter":{"content":"#body","filterTxt":""}}]"""
+            val stateFile = dir.resolve("queue.json")
+            val snapId = "12345678-1234-1234-1234-1234567890ab"
+            val snapFile = dir.resolve("queue/$snapId.json").apply { parentFile.mkdirs() }
+            snapFile.writeText(json("url" to url, "title" to "快照书", "author" to "作者", "intro" to "",
+                "chapters" to JSONArray().put(json("title" to "第1章", "url" to "https://test.example/c1"))).toString())
+            stateFile.writeText(json("format" to "txt", "disabled" to JSONArray(), "history" to JSONArray(),
+                "jobs" to JSONArray().put(json("id" to snapId, "url" to url, "title" to "快照书", "source" to "甲",
+                    "start" to 1, "end" to 1, "format" to "txt", "skipFailed" to false, "done" to 0, "state" to "paused"))).toString())
+            val oldBookDir = dir.resolve("cache/" + "a".repeat(64)).apply { mkdirs() }
+            val oldCache = oldBookDir.resolve("b".repeat(64) + ".txt").apply {
+                writeText("stale")
+                setLastModified(System.currentTimeMillis() - 9L * 24 * 60 * 60 * 1000)
+            }
+            val oldTmp = oldBookDir.resolve("c".repeat(64) + ".txt.tmp").apply {
+                writeText("tmp")
+                setLastModified(System.currentTimeMillis() - 2L * 60 * 60 * 1000)
+            }
+            val client = Source.client().newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                val body = if (req.url.encodedPath == "/book") {
+                    tocHits.incrementAndGet()
+                    "<li><a href='/c1'>第1章</a></li>"
+                } else "<div id=body>快照正文</div>"
+                Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(body.toResponseBody()).build()
+            }.build()
+            val doneLatch = CountDownLatch(1)
+            OtherBooksEngine(rules, dir.resolve("books"), dir.resolve("cache"), stateFile, {
+                if (it.getString("type") == "state" &&
+                    it.getJSONObject("data").getJSONArray("jobs").let { j -> j.length() > 0 && j.getJSONObject(0).optString("state") == "done" }) {
+                    doneLatch.countDown()
+                }
+            }, client).use { e ->
+                e.handle(json("action" to "resume", "id" to snapId))
+                assertTrue(doneLatch.await(8, TimeUnit.SECONDS))
+                assertEquals(0, tocHits.get())
+                assertFalse(snapFile.exists())
+                val waitExpiry = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                while ((oldCache.exists() || oldTmp.exists()) && System.nanoTime() < waitExpiry) Thread.sleep(20)
+                assertFalse(oldCache.exists())
+                assertFalse(oldTmp.exists())
+            }
+            val badState = dir.resolve("bad.json").apply { writeText("{corrupt") }
+            val noticeEvents = LinkedBlockingQueue<JSONObject>()
+            OtherBooksEngine(rules, dir.resolve("books2"), dir.resolve("cache2"), badState, { noticeEvents.offer(it) }, client).use { e ->
+                e.handle(json("action" to "state"))
+                assertEquals("notice", noticeEvents.poll(3, TimeUnit.SECONDS)?.getString("type"))
+                assertTrue(dir.resolve("bad.json.bak").exists())
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     private fun JSONArray.objectsLast() = getJSONObject(length()-1)
 }

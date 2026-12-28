@@ -5,6 +5,7 @@ import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.*
 import java.security.MessageDigest
@@ -23,9 +24,21 @@ class OtherBooksEngine(
     rules: String, private val folder: File, private val cache: File, private val stateFile: File,
     private val emit: (JSONObject) -> Unit, private val http: OkHttpClient = Source.client()
 ) : AutoCloseable {
+    companion object {
+        private const val CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000
+        private const val TMP_TTL_MS = 60L * 60 * 1000
+        private const val ACTIVE_GRACE_MS = 10L * 60 * 1000
+        private const val MAX_CACHE_BYTES = 128L * 1024 * 1024
+        private val HEX_DIR = Regex("^[a-f0-9]{64}$")
+        private val CACHE_FILE = Regex("^[a-f0-9]{64}\\.txt(?:\\.\\d+)?(?:\\.tmp)?$")
+        private val JOB_ID = Regex("^[a-fA-F0-9-]{8,64}$")
+    }
+
     private val sources = JSONArray(rules).objects().map { Source(it, http) }
+    private val snapshots = File(stateFile.parentFile ?: folder, "queue")
     private val pool = Executors.newFixedThreadPool(5)
     private val downloads = Executors.newSingleThreadExecutor()
+    private val downloadPools = ConcurrentHashMap<String, ExecutorService>()
     private val queries = mutableListOf<Future<*>>()
     private val hints = ConcurrentHashMap<String, JSONObject>()
     private val previews = ConcurrentHashMap<String, Book>()
@@ -38,20 +51,141 @@ class OtherBooksEngine(
     @Volatile private var probing = false
     @Volatile private var loaded = false
 
+    private fun moveAtomic(src: File, dst: File) {
+        try {
+            Files.move(src.toPath(), dst.toPath(), REPLACE_EXISTING, ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(src.toPath(), dst.toPath(), REPLACE_EXISTING)
+        }
+    }
+
+    private fun snapshotFile(id: String) = File(snapshots, "$id.json")
+
+    private fun saveSnapshot(id: String, book: Book) {
+        runCatching {
+            snapshots.mkdirs()
+            val chapters = JSONArray()
+            book.chapters.forEach { chapters.put(json("title" to it.title, "url" to it.url)) }
+            val payload = json(
+                "url" to book.url,
+                "title" to book.title,
+                "author" to book.author,
+                "intro" to book.intro,
+                "chapters" to chapters
+            )
+            val target = snapshotFile(id)
+            val tmp = File(target.path + ".tmp")
+            try {
+                tmp.writeText(payload.toString())
+                moveAtomic(tmp, target)
+            } finally {
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun loadSnapshot(id: String, expectedUrl: String): Book? = runCatching {
+        if (!JOB_ID.matches(id)) return null
+        val file = snapshotFile(id)
+        if (!file.isFile) return null
+        val data = JSONObject(file.readText())
+        val url = data.getString("url")
+        if (url != expectedUrl) return null
+        val source = sources.firstOrNull { it.owns(url) } ?: return null
+        val arr = data.getJSONArray("chapters")
+        val chapters = (0 until arr.length()).map {
+            val row = arr.getJSONObject(it)
+            Chapter(row.getString("title"), row.getString("url"))
+        }
+        if (chapters.isEmpty()) return null
+        Book(url, data.getString("title"), data.optString("author"), data.optString("intro"), source, chapters)
+    }.getOrNull()
+
+    private fun deleteSnapshot(id: String) {
+        if (!JOB_ID.matches(id)) return
+        runCatching { snapshotFile(id).delete() }
+    }
+
+    private fun expireCache() {
+        runCatching {
+            if (!cache.isDirectory || Files.isSymbolicLink(cache.toPath())) return
+            val nowMs = System.currentTimeMillis()
+            val cutoff = nowMs - CACHE_TTL_MS
+            val tmpCutoff = nowMs - TMP_TTL_MS
+            val recentCutoff = nowMs - ACTIVE_GRACE_MS
+            val live = mutableListOf<File>()
+            var totalBytes = 0L
+            cache.listFiles().orEmpty().forEach { dir ->
+                if (!HEX_DIR.matches(dir.name) || !dir.isDirectory || Files.isSymbolicLink(dir.toPath())) return@forEach
+                dir.listFiles().orEmpty().forEach { file ->
+                    if (!CACHE_FILE.matches(file.name) || !file.isFile || Files.isSymbolicLink(file.toPath())) return@forEach
+                    val mtime = file.lastModified()
+                    if (file.name.endsWith(".tmp")) {
+                        if (mtime < tmpCutoff) file.delete()
+                    } else if (mtime < cutoff) {
+                        file.delete()
+                    } else {
+                        live.add(file)
+                        totalBytes += file.length()
+                    }
+                }
+                if (dir.listFiles().isNullOrEmpty()) dir.delete()
+            }
+            if (totalBytes > MAX_CACHE_BYTES) {
+                live.sortBy { it.lastModified() }
+                for (file in live) {
+                    if (totalBytes <= MAX_CACHE_BYTES) break
+                    if (file.lastModified() >= recentCutoff) continue
+                    val size = file.length()
+                    if (file.delete()) totalBytes -= size
+                }
+            }
+        }
+    }
+
     private fun load() {
         if (loaded) return
         folder.mkdirs()
         stateFile.parentFile?.mkdirs()
         if (stateFile.exists()) {
-            val state = JSONObject(stateFile.readText())
-            format = state.getString("format")
-            history.addAll(state.getJSONArray("history").objects())
-            jobs.addAll(state.getJSONArray("jobs").objects())
-            jobs.filter { active(it) }.forEach { it.put("state", "paused") }
-            val list = state.getJSONArray("disabled")
-            for (i in 0 until list.length()) disabled.add(list.getString(i))
+            try {
+                val state = JSONObject(stateFile.readText())
+                state.optString("format").takeIf { it == "txt" || it == "epub" }?.let { format = it }
+                state.optJSONArray("history")?.let { arr ->
+                    for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { history.add(it) }
+                }
+                state.optJSONArray("jobs")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val id = item.optString("id")
+                        val url = item.optString("url")
+                        val fmt = item.optString("format")
+                        val start = item.optInt("start", 0)
+                        val end = item.optInt("end", 0)
+                        if (!JOB_ID.matches(id) || url.isBlank() || (fmt != "txt" && fmt != "epub") ||
+                            start < 1 || end < start) continue
+                        if (active(item)) item.put("state", "paused")
+                        jobs.add(item)
+                    }
+                }
+                state.optJSONArray("disabled")?.let { list ->
+                    for (i in 0 until list.length()) list.optString(i).takeIf { it.isNotBlank() }?.let { disabled.add(it) }
+                }
+            } catch (_: Exception) {
+                format = "epub"
+                history.clear()
+                jobs.clear()
+                disabled.clear()
+                runCatching {
+                    moveAtomic(stateFile, File(stateFile.path + ".bak"))
+                }.onFailure {
+                    runCatching { stateFile.delete() }
+                }
+                send("notice", "本地任务记录已损坏，已重置并备份为 queue.json.bak")
+            }
         }
         loaded = true
+        runCatching { pool.submit { expireCache() } }
     }
 
     private fun send(type: String, data: Any, seq: Int = 0) =
@@ -68,8 +202,12 @@ class OtherBooksEngine(
             "history" to JSONArray(history), "folder" to "其他小说", "busy" to jobs.any(::active))
         if (save) {
             val tmp = File(stateFile.path + ".tmp")
-            tmp.writeText(state.toString())
-            Files.move(tmp.toPath(), stateFile.toPath(), REPLACE_EXISTING, ATOMIC_MOVE)
+            try {
+                tmp.writeText(state.toString())
+                moveAtomic(tmp, stateFile)
+            } finally {
+                tmp.delete()
+            }
         }
         send("state", JSONObject(state.toString()))
     }
@@ -186,9 +324,11 @@ class OtherBooksEngine(
                     val first = m.getInt("start")
                     val last = m.getInt("end")
                     require(first in 1..last && last <= book.chapters.size)
-                    val task = json("id" to UUID.randomUUID().toString(), "url" to url, "title" to book.title,
+                    val taskId = UUID.randomUUID().toString()
+                    val task = json("id" to taskId, "url" to url, "title" to book.title,
                         "source" to book.source.name, "start" to first, "end" to last, "format" to validFormat(m),
                         "skipFailed" to m.optBoolean("skipFailed"), "done" to 0, "state" to "queued", "time" to now())
+                    saveSnapshot(taskId, book)
                     jobs.add(task)
                     publish()
                     send("queued", true, seq)
@@ -203,13 +343,22 @@ class OtherBooksEngine(
                     when (job.optString("state")) {
                         "running" -> {
                             cancelled.add(id)
+                            downloadPools[id]?.shutdownNow()
                             http.dispatcher.runningCalls().filter { it.request().tag() == id }.forEach { it.cancel() }
                         }
-                        "queued", "paused" -> job.put("state", "cancelled")
+                        "queued", "paused" -> {
+                            job.put("state", "cancelled")
+                            deleteSnapshot(id)
+                        }
                     }
                     publish()
                 }
-                "clear" -> { jobs.removeAll { it.getString("id") == id && !active(it) }; publish() }
+                "clear" -> {
+                    val removed = jobs.filter { it.getString("id") == id && !active(it) }
+                    removed.forEach { deleteSnapshot(it.getString("id")) }
+                    jobs.removeAll { it.getString("id") == id && !active(it) }
+                    publish()
+                }
                 "clearDone" -> { jobs.removeAll { it.optString("state") == "done" }; publish() }
                 "clearHistory" -> { history.clear(); publish() }
                 "deleteHistory" -> { history.removeAll { it.getString("id") == id }; publish() }
@@ -231,14 +380,24 @@ class OtherBooksEngine(
             ensureActive(id)
             try {
                 val text = book.source.chapter(chapter, id)
-                val tmp = File(file.path + ".tmp")
-                tmp.writeText(text)
-                Files.move(tmp.toPath(), file.toPath(), REPLACE_EXISTING, ATOMIC_MOVE)
+                val tmp = File(file.path + ".${Thread.currentThread().id}.tmp")
+                try {
+                    tmp.writeText(text)
+                    moveAtomic(tmp, file)
+                } finally {
+                    tmp.delete()
+                }
                 return Saved(chapter, file)
             } catch (e: Exception) {
                 ensureActive(id)
+                if (e is SourceHttpException && e.code in 400..499 && e.code != 429) throw e
                 if (attempt == 2) throw e
-                Thread.sleep(400L shl attempt)
+                val waitMs = if (e is SourceHttpException && e.code == 429) {
+                    e.retryAfterMs ?: (1000L shl attempt)
+                } else {
+                    400L shl attempt
+                }
+                Thread.sleep(waitMs)
             }
         }
         error("章节读取失败")
@@ -252,57 +411,115 @@ class OtherBooksEngine(
             JSONObject(task.toString())
         }
         val id = request.getString("id")
-        val missing = JSONArray()
+        val missing = mutableListOf<Int>()
         val temp = File(folder, ".$id.part")
         try {
-            val book = preview ?: book(request.getString("url"), id)
+            val url = request.getString("url")
+            val book = preview ?: loadSnapshot(id, url) ?: book(url, id).also { saveSnapshot(id, it) }
             val start = request.getInt("start")
             val end = request.getInt("end")
             val format = request.getString("format")
-            val saved = mutableListOf<Saved>()
-            for (n in start..end) {
-                ensureActive(id)
-                try {
-                    saved.add(cached(book, book.chapters[n-1], id))
-                } catch (e: Exception) {
+            val total = end - start + 1
+            val workers = book.source.concurrency.coerceAtMost(total).coerceAtLeast(1)
+            val savedByNumber = ConcurrentHashMap<Int, Saved>()
+            if (workers == 1) {
+                for (n in start..end) {
                     ensureActive(id)
-                    missing.put(n)
-                    if (!request.optBoolean("skipFailed")) error("第 $n 章下载失败：" + e.message)
+                    try {
+                        savedByNumber[n] = cached(book, book.chapters[n - 1], id)
+                    } catch (e: Exception) {
+                        ensureActive(id)
+                        missing.add(n)
+                        if (!request.optBoolean("skipFailed")) error("第 $n 章下载失败：" + e.message)
+                    }
+                    synchronized(this) {
+                        val done = n - start + 1
+                        task.put("done", done).put("failed", missing.size)
+                        if (done % 10 == 0 || done == total) publish(false)
+                        else send("progress", json("id" to id, "done" to done, "failed" to missing.size))
+                    }
                 }
-                synchronized(this) {
-                    task.put("done", n-start+1).put("failed", missing.length())
-                    if (n % 10 == 0 || n == end) publish(false)
-                    else send("progress", json("id" to id, "done" to n-start+1, "failed" to missing.length()))
+            } else {
+                val chapterPool = Executors.newFixedThreadPool(workers)
+                downloadPools[id] = chapterPool
+                val completion = ExecutorCompletionService<Pair<Int, Exception?>>(chapterPool)
+                val futures = mutableListOf<Future<Pair<Int, Exception?>>>()
+                try {
+                    for (n in start..end) {
+                        futures.add(completion.submit(Callable {
+                            ensureActive(id)
+                            try {
+                                savedByNumber[n] = cached(book, book.chapters[n - 1], id)
+                                n to null
+                            } catch (e: Exception) {
+                                if (e is CancellationException || e is InterruptedException || id in cancelled) throw e
+                                n to e
+                            }
+                        }))
+                    }
+                    var completed = 0
+                    while (completed < total) {
+                        ensureActive(id)
+                        val (chapterNum, failure) = try {
+                            completion.take().get()
+                        } catch (e: ExecutionException) {
+                            throw (e.cause ?: e)
+                        }
+                        completed++
+                        if (failure != null) {
+                            missing.add(chapterNum)
+                            if (!request.optBoolean("skipFailed")) {
+                                chapterPool.shutdownNow()
+                                http.dispatcher.runningCalls().filter { it.request().tag() == id }.forEach { it.cancel() }
+                                error("第 $chapterNum 章下载失败：" + failure.message)
+                            }
+                        }
+                        synchronized(this) {
+                            task.put("done", completed).put("failed", missing.size)
+                            if (completed % 10 == 0 || completed == total) publish(false)
+                            else send("progress", json("id" to id, "done" to completed, "failed" to missing.size))
+                        }
+                    }
+                } finally {
+                    futures.forEach { it.cancel(true) }
+                    chapterPool.shutdownNow()
+                    downloadPools.remove(id)
                 }
             }
+            missing.sort()
+            val saved = (start..end).mapNotNull { savedByNumber[it] }
+            val missingJson = JSONArray().apply { missing.forEach { put(it) } }
             Export.write(temp, format, book.title, book.author, saved)
             synchronized(this) {
                 ensureActive(id)
                 val base = book.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").take(60) +
-                    (if (missing.length() > 0) "（缺章）" else "")
+                    (if (missing.isNotEmpty()) "（缺章）" else "")
                 var out = File(folder, "$base.$format")
                 var index = 1
                 while (out.exists()) out = File(folder, "$base (${index++}).$format")
                 Files.move(temp.toPath(), out.toPath())
-                task.put("file", out.name).put("missing", missing).put("time", now())
-                    .put("state", if (missing.length() == 0) "done" else "partial")
+                task.put("file", out.name).put("missing", missingJson).put("time", now())
+                    .put("state", if (missing.isEmpty()) "done" else "partial")
                 history.add(0, JSONObject(task.toString()))
                 if (history.size > 200) history.removeAt(history.lastIndex)
             }
         } catch (e: Exception) {
             synchronized(this) {
-                if (e is CancellationException || id in cancelled) task.put("state", "cancelled")
+                if (e is CancellationException || e is InterruptedException || id in cancelled) task.put("state", "cancelled")
                 else task.put("state", "failed").put("error", e.message ?: "下载失败")
             }
         } finally {
             temp.delete()
             cancelled.remove(id)
+            deleteSnapshot(id)
             publish()
         }
     }
 
     override fun close() {
         pool.shutdownNow()
+        downloadPools.values.forEach { it.shutdownNow() }
+        downloadPools.clear()
         downloads.shutdownNow()
         http.dispatcher.cancelAll()
     }

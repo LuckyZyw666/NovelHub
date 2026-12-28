@@ -261,12 +261,17 @@ public final class NovelWorker {
         Chapter rendered = cached(path);
         if (rendered == null) {
             for (int attempt = 0; attempt <= retries; attempt++) {
-                if (attempt > 0) Thread.sleep(Math.min(30000L, (long)delay << Math.min(10,attempt-1)));
+                if (attempt > 0) {
+                    String prevError = issue.get();
+                    long base = prevError != null && prevError.startsWith("HTTP 429") ? Math.max(1000L, delay) : (long) delay;
+                    Thread.sleep(Math.min(30000L, base << Math.min(10, attempt - 1)));
+                }
                 var fresh = Chapter.builder().order(chapter.getOrder()).url(chapter.getUrl()).title(chapter.getTitle()).build();
                 issue.remove();
                 rendered = parser.parse(fresh);
                 if (rendered != null && rendered.getContent() != null && !rendered.getContent().isBlank()) break;
-                if (attempt == retries || (issue.get() != null && issue.get().startsWith("HTTP 4"))) return false;
+                String err = issue.get();
+                if (attempt == retries || (err != null && err.startsWith("HTTP 4") && !err.startsWith("HTTP 429"))) return false;
             }
             store(path, rendered);
         }
