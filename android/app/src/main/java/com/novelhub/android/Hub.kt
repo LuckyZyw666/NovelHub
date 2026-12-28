@@ -11,15 +11,20 @@ import java.util.concurrent.Executors
 class Hub : Application() {
     val core by lazy { TomatoCoreRunner(this) }
     @Volatile var downloading = false
+    @Volatile var monitoringTomato = false
+    @Volatile var monitoringOther = false
     @Volatile var finishing = false
     val commands = Executors.newSingleThreadExecutor()
     @Volatile var bridge: AndroidBridge? = null
     val otherFolder by lazy { File(filesDir, "books/其他小说") }
+    @Volatile private var engineRef: OtherBooksEngine? = null
     val engine by lazy {
         OtherBooksEngine(assets.open("rules/main.json").bufferedReader().use { it.readText() },
             otherFolder, File(cacheDir, "chapters"), File(filesDir, "queue.json"),
-            { message -> bridge?.emit(message) })
+            { message -> bridge?.emit(message) }).also { engineRef = it }
     }
+
+    fun hasRunningOther(): Boolean = engineRef?.running() != null
 
     fun dispatch(message: String) {
         commands.execute {

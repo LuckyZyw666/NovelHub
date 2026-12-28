@@ -1,12 +1,41 @@
 (() => {
   const request = window.fetch;
+  let tomatoActive = false;
+  const parseRequest = (input, options) => {
+    try {
+      const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url || '';
+      const parsed = new URL(rawUrl, location.href);
+      const method = (options?.method || (typeof input === 'object' && input?.method) || 'GET').toUpperCase();
+      return { path: parsed.pathname, method, sameOrigin: parsed.origin === location.origin };
+    } catch {
+      return null;
+    }
+  };
+  const isTomatoJobStart = info => info && info.sameOrigin && info.method === 'POST' &&
+    (info.path === '/api/jobs' || /^\/api\/jobs\/[^/]+\/(retry|resume|restart|start)$/.test(info.path));
   window.fetch = async function (url, options) {
+    const info = parseRequest(url, options);
     const response = await request.call(window, url, options);
-    if (response.ok && url === '/api/jobs' && options?.method === 'POST') {
-      hubBridge.post('tomato:download');
+    if (response.ok && info) {
+      if (isTomatoJobStart(info)) {
+        tomatoActive = true;
+        hubBridge.post('tomato:download');
+      } else if (info.sameOrigin && info.method === 'GET' && info.path === '/api/jobs') {
+        response.clone().json().then(data => {
+          const active = Array.isArray(data?.items) &&
+            data.items.some(item => item?.state === 'running' || item?.state === 'queued');
+          if (active && !tomatoActive) hubBridge.post('tomato:active');
+          tomatoActive = active;
+        }).catch(() => {});
+      }
     }
     return response;
   };
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && document.body?.classList.contains('other')) {
+      hubBridge.post('so:{"action":"state"}');
+    }
+  });
 
   window.hubBack = () => {
     const dialog = document.querySelector('dialog[open]');

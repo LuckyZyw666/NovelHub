@@ -59,7 +59,9 @@ class OtherBooksEngine(
 
     private fun active(job: JSONObject) = job.optString("state") in listOf("queued", "running")
 
-    @Synchronized fun running(): JSONObject? = jobs.firstOrNull(::active)?.let { JSONObject(it.toString()) }
+    @Synchronized fun running(): JSONObject? =
+        (jobs.firstOrNull { it.optString("state") == "running" } ?: jobs.firstOrNull(::active))
+            ?.let { JSONObject(it.toString()) }
 
     @Synchronized private fun publish(save: Boolean = true) {
         val state = json("format" to format, "disabled" to JSONArray(disabled), "jobs" to JSONArray(jobs),

@@ -30,6 +30,7 @@ class MainActivity : Activity() {
 
     private lateinit var bridge: AndroidBridge
     private val prefs by lazy { getSharedPreferences("hub", MODE_PRIVATE) }
+    @Volatile private var resumed = false
 
     private fun theme(dark: Boolean) {
         container.setBackgroundColor(Color.parseColor(if (dark) "#191d1c" else "#faf6ee"))
@@ -47,6 +48,35 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("asked", true).apply()
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+    }
+
+    private fun ensureMonitor(source: String) {
+        val needed = when (source) {
+            "tomato" -> !hub.downloading || !hub.monitoringTomato
+            "other" -> !hub.downloading || !hub.monitoringOther
+            else -> false
+        }
+        if (needed) monitor(source)
+    }
+
+    private fun syncActiveDownloads() {
+        if (hub.hasRunningOther()) ensureMonitor("other")
+        if (!core.alive || (hub.downloading && hub.monitoringTomato)) return
+        thread(isDaemon = true, name = "tomato-sync") {
+            val active = runCatching { hasActiveTomatoJob() }.getOrDefault(false)
+            if (active) runOnUiThread {
+                if (resumed && !isDestroyed && !isFinishing) ensureMonitor("tomato")
+            }
+        }
+    }
+
+    private fun hasActiveTomatoJob(): Boolean {
+        val items = core.api("/api/jobs").optJSONArray("items") ?: return false
+        for (i in 0 until items.length()) {
+            val state = items.optJSONObject(i)?.optString("state")
+            if (state == "running" || state == "queued") return true
+        }
+        return false
     }
 
     private fun receive(message: String) {
@@ -74,6 +104,7 @@ class MainActivity : Activity() {
                 theme(message == "theme:dark")
             }
             "tomato:download" -> monitor("tomato")
+            "tomato:active" -> if (resumed) ensureMonitor("tomato")
         }
     }
 
@@ -180,6 +211,23 @@ class MainActivity : Activity() {
         }
         setContentView(container)
         web.loadUrl("$origin/#search")
+        syncActiveDownloads()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        syncActiveDownloads()
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (hub.hasRunningOther()) ensureMonitor("other")
     }
 
     @Deprecated("Legacy Android back button")
@@ -189,7 +237,7 @@ class MainActivity : Activity() {
         val web = browser ?: return finish()
         web.evaluateJavascript("window.hubBack?.()") {
             if (it != "true") {
-                if (hub.downloading) moveTaskToBack(true) else finish()
+                if (hub.downloading || hub.hasRunningOther()) moveTaskToBack(true) else finish()
             }
         }
     }
@@ -200,7 +248,7 @@ class MainActivity : Activity() {
         browser?.destroy()
         if (isFinishing) {
             hub.finishing = true
-            hub.commands.execute { if (!hub.downloading && hub.finishing) core.close() }
+            hub.commands.execute { if (!hub.downloading && !hub.hasRunningOther() && hub.finishing) core.close() }
         }
         super.onDestroy()
     }
