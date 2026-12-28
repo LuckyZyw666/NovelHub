@@ -1,0 +1,12 @@
+NovelHub Android 1.0.0-alpha01
+https://github.com/LuckyZyw666/NovelHub/tree/android
+
+Tomato-Novel-Downloader v2.5.3 (MIT)
+https://github.com/zhongbai2333/Tomato-Novel-Downloader/tree/v2.5.3
+The upstream ARM64 release contains a private Official-API dependency.
+
+so-novel v1.12.1 (AGPL-3.0)
+https://github.com/freeok/so-novel/tree/v1.12.1
+Android adaptations: Kotlin rule parser, cache, queue, TXT and EPUB export.
+Modified source: https://github.com/LuckyZyw666/NovelHub/tree/android/android/other-engine
+See bundled AGPL-3.0.txt, Tomato-MIT.txt and so-novel-DISCLAIMER.md.

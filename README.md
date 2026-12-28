@@ -1,5 +1,7 @@
 # NovelHub · 双源小说下载器
 
+Android ARM64 测试版见 [构建、签名与真机验收说明](android/README.md)。以下介绍 Windows 桌面版。
+
 NovelHub 将两个已有的下载项目整合到同一个 Windows 桌面窗口中。顶部可以切换“番茄小说”和“其他小说”，切换时后台任务继续运行。两边分别管理书库、任务、历史和配置。
 
 ![NovelHub 搜索界面](assets/search.png)

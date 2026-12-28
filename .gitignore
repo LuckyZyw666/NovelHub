@@ -30,3 +30,5 @@ __pycache__/
 *.jks
 *.apk
 *.aab
+*.p12
+*.dpapi

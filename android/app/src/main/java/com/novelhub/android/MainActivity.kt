@@ -86,7 +86,7 @@ class MainActivity : Activity() {
         }
         val message = TextView(this).apply {
             gravity = Gravity.CENTER
-            text = "正在启动 NovelHub…"
+            setText(R.string.starting)
         }
         setContentView(message)
         thread(name = "tomato-start") {

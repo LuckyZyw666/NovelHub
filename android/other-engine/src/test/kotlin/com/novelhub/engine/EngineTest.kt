@@ -14,6 +14,20 @@ import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
 
 class EngineTest {
+    @Test fun largeBook() {
+        val dir = Files.createTempDirectory("novelhub-large").toFile()
+        try {
+            val chapter = dir.resolve("body").apply { writeText("一段正文。".repeat(1000)) }
+            val entries = (1..1001).map { Saved(Chapter("第 $it 章", "c$it"), chapter) }
+            val epub = dir.resolve("large.epub")
+            Export.write(epub, "epub", "长篇 & 合集", "甲", entries)
+            ZipFile(epub).use { zip ->
+                assertEquals(1005, zip.size())
+                assertNotNull(zip.getEntry("c1000.xhtml"))
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun workflow() {
         val dir = Files.createTempDirectory("novelhub").toFile()
         val rules = """[{"name":"甲","url":"http://test.example/",
@@ -40,6 +54,7 @@ class EngineTest {
         val client = Source.client().newBuilder().addInterceptor { chain ->
             val request = chain.request()
             check(request.url.isHttps)
+            if (request.url.encodedPath == "/c4") Thread.sleep(250)
             val body = when (request.url.encodedPath) {
                 "/search" -> "<article><a href='/book'>西游记</a><i>吴承恩</i></article>"
                 "/book", "/page2" -> {
@@ -81,6 +96,11 @@ class EngineTest {
                     DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(zip.getInputStream(it))
                 }
             }
+            e.handle(json("action" to "download","url" to url,"format" to "txt","start" to 4,"end" to 12))
+            val running = await("state","running")
+            e.handle(json("action" to "cancel","id" to running.getString("id")))
+            await("state","cancelled")
+            assertEquals(3, folder.listFiles()!!.size)
             e.handle(json("action" to "preview", "url" to "https://example.org/"))
             assertEquals("error", events.take().getString("type"))
         }
