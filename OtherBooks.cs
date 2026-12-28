@@ -16,16 +16,23 @@ namespace TomatoDesktop
         // The browser never supplies command line arguments, paths, or executable names.
         public class OtherRequest
         {
-            public string action, url, format;
+            public string action { get; set; }
+            public string url { get; set; }
+            public string format { get; set; }
             public string query { get; set; }
             public string id { get; set; }
             public int seq { get; set; }
-            public int start, end;
+            public int start { get; set; }
+            public int end { get; set; }
+            public bool skipFailed { get; set; }
         }
         public class OtherJob
         {
             public string id, title, source, url, format, time, file, error, state;
-            public int start, end, done;
+            public int start, end, done, failed;
+            public bool skipFailed;
+            public int[] missing;
+            [ScriptIgnore] public string work;
         }
         public class OtherState
         {
@@ -116,6 +123,11 @@ namespace TomatoDesktop
         void StopWorkers()
         {
             foreach (var w in workers.Values.ToArray()) w.Cancel();
+            if (lookup != null) {
+                KillWorker(lookup);
+                RemoveWork(lookupDir);
+            }
+            foreach (var j in jobs.Where(j => j.state == "queued")) RemoveWork(j.work);
         }
         void CancelWorker(string key)
         {
@@ -160,13 +172,10 @@ namespace TomatoDesktop
                         if (IsFormat(r.format)) { other.format = r.format; SaveOther(); State(); }
                         break;
                     case "stop":
-                        CancelWorker("lookup");
-                        previewUrl = null;
+                        CancelLookup();
                         break;
                     case "search": case "preview": case "check":
-                        CancelWorker("lookup");
-                        previewUrl = null;
-                        await RunWorker(r,"lookup",null);
+                        await RunLookup(r);
                         break;
                     case "download":
                         if (String.IsNullOrEmpty(previewUrl) || r.url != previewUrl || r.start < 1 || r.end < r.start ||
@@ -177,7 +186,7 @@ namespace TomatoDesktop
                         break;
                     case "cancel":
                         var job = jobs.FirstOrDefault(j => j.id == r.id);
-                        if (job != null && job.state == "queued") { job.state = "cancelled"; State(); }
+                        if (job != null && job.state == "queued") { job.state = "cancelled"; RemoveWork(job.work); State(); }
                         else if (job != null && job.state == "running") CancelWorker(job.id);
                         break;
                     case "clear":
@@ -195,7 +204,11 @@ namespace TomatoDesktop
             if (jobs.Any(j => (j.state == "queued" || j.state == "running") && j.url == r.url &&
                 j.start == r.start && j.end == r.end && j.format == r.format))
                 throw new Exception("相同任务已在队列中。");
-            jobs.Add(new OtherJob { id = Guid.NewGuid().ToString("N"), title = title, source = source, url = r.url,
+            var work = NewWork();
+            try { File.Move(Path.Combine(lookupDir,"preview.json"),Path.Combine(work,"preview.json")); }
+            catch (IOException) { RemoveWork(work); throw new Exception("预览已失效，请重新预览。"); }
+            catch { RemoveWork(work); throw; }
+            jobs.Add(new OtherJob { work = work, skipFailed = r.skipFailed, id = Guid.NewGuid().ToString("N"), title = title, source = source, url = r.url,
                 state = "queued", start = r.start, end = r.end, format = r.format });
             SendOther("queued",true,r.seq);
             State();
@@ -215,10 +228,8 @@ namespace TomatoDesktop
                     State();
                     try
                     {
-                        var r = new OtherRequest { action = "download", url = job.url,
-                            start = job.start, end = job.end, format = job.format };
-                        await RunWorker(r,job.id,job);
-                        job.state = "done";
+                        await RunDownload(job);
+                        job.state = job.failed > 0 ? "partial" : "done";
                     }
                     catch (OperationCanceledException) { job.state = "cancelled"; }
                     catch (Exception e) { job.state = "failed"; job.error = e.Message; }
@@ -228,7 +239,7 @@ namespace TomatoDesktop
                     if (other.history.Count > 300) other.history.RemoveRange(300,other.history.Count-300);
                     SaveOther();
                     State();
-                    if (job.state == "done") ListOther();
+                    if (job.file != null) ListOther();
                 }
             }
             finally { pumping = false; }
@@ -245,6 +256,7 @@ namespace TomatoDesktop
             Directory.CreateDirectory(folder);
             string stem = Path.GetFileNameWithoutExtension(file);
             if (stem.Length > 90) stem = stem.Substring(0,90);
+            if (job.failed > 0) stem += " [缺章]";
             stem += String.Format(" [{0}-{1}]",job.start,job.end);
             for (int i=0; i<1000; i++)
             {
@@ -257,38 +269,168 @@ namespace TomatoDesktop
             throw new IOException("同名文件过多，请更换保存目录。");
         }
 
-        async Task RunWorker(OtherRequest request, string key, OtherJob job)
+        string NewWork()
         {
             string work = Path.Combine(core.Home,"work",Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(work);
-            var timeout = new CancellationTokenSource();
-            var cancel = new CancellationTokenSource();
-            workers[key] = cancel;
+            return work;
+        }
+
+        static void RemoveWork(string work)
+        {
+            // Only generated private work directories, never the public library or chapter cache.
+            try { Directory.Delete(work,true); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+        }
+
+        Process StartWorker(string work, string mode)
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = Path.Combine(engine,"runtime","bin","java.exe"),
+                Arguments = "-Xmx512m -Dfile.encoding=UTF-8 -Djava.awt.headless=true -cp \"" +
+                    Path.Combine(engine,"bridge") + ";" + Path.Combine(engine,"app.jar") + "\" NovelWorker \"" +
+                    engine + "\" " + mode + " \"" + Path.Combine(core.Home,"cache") + "\"",
+                WorkingDirectory = work, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+            };
+            foreach (string name in new[] { "_JAVA_OPTIONS","JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS" })
+                startInfo.EnvironmentVariables.Remove(name);
+            var proc = Process.Start(startInfo);
             try
             {
-                var startInfo = new ProcessStartInfo
+                core.Attach(proc);
+                proc.BeginErrorReadLine();
+                return proc;
+            }
+            catch { KillWorker(proc); proc.Dispose(); throw; }
+        }
+
+        static void KillWorker(Process proc)
+        {
+            try { if (proc != null && !proc.HasExited) proc.Kill(); }
+            catch (InvalidOperationException) {}
+            catch (System.ComponentModel.Win32Exception) {}
+        }
+
+        void WriteRequest(Process proc, object request)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(json.Serialize(request) + "\n");
+            proc.StandardInput.BaseStream.Write(bytes,0,bytes.Length);
+            proc.StandardInput.BaseStream.Flush();
+        }
+
+        // One reader owns stdout for the lifetime of the lookup JVM. The wire sequence
+        // is independent of the browser's sequence, which can restart on page reload.
+        Process lookup;
+        TaskCompletionSource<bool> pendingLookup;
+        int lookupSeq, browserSeq;
+        string lookupDir;
+
+        void CancelLookup()
+        {
+            previewUrl = null;
+            var pending = pendingLookup;
+            if (pending == null) return;
+            pendingLookup = null;
+            try { WriteRequest(lookup,new { action = "stop", seq = lookupSeq }); }
+            catch (IOException) { KillWorker(lookup); lookup = null; }
+            pending.TrySetCanceled();
+        }
+
+        async Task RunLookup(OtherRequest request)
+        {
+            CancelLookup();
+            if (lookup == null || lookup.HasExited)
+            {
+                lookupDir = NewWork();
+                try { lookup = StartWorker(lookupDir,"lookup"); }
+                catch { RemoveWork(lookupDir); throw; }
+                ReadLookup(lookup,lookupDir);
+            }
+            var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            pendingLookup = pending;
+            browserSeq = request.seq;
+            try
+            {
+                WriteRequest(lookup,new {request.action,request.query,request.url,seq = ++lookupSeq});
+                if (await Task.WhenAny(pending.Task,Task.Delay(90000)) != pending.Task && pendingLookup == pending)
+                    throw new TimeoutException("书源响应超时，请更换书源或稍后重试。");
+                await pending.Task;
+            }
+            finally
+            {
+                if (pendingLookup == pending)
                 {
-                    FileName = Path.Combine(engine,"runtime","bin","java.exe"),
-                    Arguments = "-Xmx512m -Dfile.encoding=UTF-8 -Djava.awt.headless=true -cp \"" +
-                        Path.Combine(engine,"bridge") + ";" + Path.Combine(engine,"app.jar") + "\" NovelWorker \"" + engine + "\"",
-                    WorkingDirectory = work, UseShellExecute = false, CreateNoWindow = true,
-                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                    StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
-                };
-                foreach (string name in new[] { "_JAVA_OPTIONS","JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS" })
-                    startInfo.EnvironmentVariables.Remove(name);
-                using (var proc = Process.Start(startInfo))
+                    pendingLookup = null;
+                    KillWorker(lookup);
+                    lookup = null;
+                }
+            }
+        }
+
+        async void ReadLookup(Process proc, string work)
+        {
+            Exception failure = new IOException("查询进程已停止，请重试。");
+            try
+            {
+                string line;
+                while ((line = await proc.StandardOutput.ReadLineAsync()) != null)
+                {
+                    if (closing || lookup != proc) break;
+                    if (pendingLookup == null || !line.StartsWith("{",StringComparison.Ordinal)) continue;
+                    var packet = json.Deserialize<Dictionary<string,object>>(line);
+                    int seq = Convert.ToInt32(packet["seq"]);
+                    if (seq != lookupSeq && seq != 0) continue;
+                    string type = ReadText(packet,"type");
+                    object data = packet["data"];
+                    if (type == "preview")
+                    {
+                        var obj = (Dictionary<string,object>)data;
+                        previewUrl = ReadText(obj,"url");
+                        previewTitle = ReadText(obj,"title");
+                        previewSource = ReadText(obj,"source");
+                        previewCount = Convert.ToInt32(obj["count"]);
+                    }
+                    if (type != "error") SendOther(type,data,browserSeq);
+                    if (type == "results") continue;
+                    var finished = pendingLookup;
+                    pendingLookup = null;
+                    if (type == "error") finished.TrySetException(new Exception(Convert.ToString(data)));
+                    else finished.TrySetResult(true);
+                }
+            }
+            catch (Exception e) { failure = e; }
+            finally
+            {
+                if (lookup == proc)
+                {
+                    lookup = null;
+                    if (pendingLookup != null) pendingLookup.TrySetException(failure);
+                    pendingLookup = null;
+                }
+                KillWorker(proc);
+                proc.Dispose();
+                RemoveWork(work);
+            }
+        }
+
+        async Task RunDownload(OtherJob job)
+        {
+            var work = job.work;
+            var timeout = new CancellationTokenSource();
+            var cancel = new CancellationTokenSource();
+            workers[job.id] = cancel;
+            try
+            {
+                using (var proc = StartWorker(work,"download"))
                 using (var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token,timeout.Token))
-                using (stop.Token.Register(() => { try { if (!proc.HasExited) proc.Kill(); } catch (InvalidOperationException) {} }))
+                using (stop.Token.Register(() => KillWorker(proc)))
                 {
-                    core.Attach(proc);
-                    proc.BeginErrorReadLine();
-                    byte[] bytes = Encoding.UTF8.GetBytes(json.Serialize(request));
-                    proc.StandardInput.BaseStream.Write(bytes,0,bytes.Length);
+                    WriteRequest(proc,new {action = "download",job.url,job.start,job.end,job.format,job.skipFailed});
                     proc.StandardInput.Close();
-                    timeout.CancelAfter(job == null ? 90000 : 210000);
+                    timeout.CancelAfter(210000);
                     string line, result = null, error = null;
-                    bool finished = false;
                     try
                     {
                         while ((line = await proc.StandardOutput.ReadLineAsync()) != null)
@@ -298,50 +440,34 @@ namespace TomatoDesktop
                             var packet = json.Deserialize<Dictionary<string,object>>(line);
                             string type = ReadText(packet,"type");
                             object data = packet["data"];
-                            var obj = data as Dictionary<string,object>;
                             if (type == "error") error = Convert.ToString(data);
-                            else if (job != null)
+                            if (type == "progress")
                             {
-                                if (type == "progress")
-                                {
-                                    timeout.CancelAfter(210000);
-                                    job.done = Convert.ToInt32(obj["done"]);
-                                    SendOther("progress",new {job.id,job.done},0);
-                                }
-                                if (type == "complete") { result = Convert.ToString(data); finished = true; }
+                                var obj = (Dictionary<string,object>)data;
+                                timeout.CancelAfter(210000);
+                                job.done = Convert.ToInt32(obj["done"]);
+                                job.failed = Convert.ToInt32(obj["failed"]);
+                                SendOther("progress",new {job.id,job.done,job.failed},0);
                             }
-                            else
-                            {
-                                if (type == "preview")
-                                {
-                                    previewUrl = ReadText(obj,"url");
-                                    previewTitle = ReadText(obj,"title");
-                                    previewSource = ReadText(obj,"source");
-                                    previewCount = Convert.ToInt32(obj["count"]);
-                                }
-                                finished = type == "preview" || type == "searched" || type == "checked";
-                                SendOther(type,data,request.seq);
-                            }
+                            if (type == "missing") job.missing = json.ConvertToType<int[]>(data);
+                            if (type == "complete") result = Convert.ToString(data);
                         }
                         await Task.Run(() => proc.WaitForExit());
                         cancel.Token.ThrowIfCancellationRequested();
                         if (timeout.IsCancellationRequested) throw new TimeoutException("书源响应超时，请更换书源或稍后重试。");
                         if (error != null) throw new Exception(error);
-                        if (proc.ExitCode != 0 || !finished) throw new Exception("其他小说服务未能完成请求，请检查运行文件或更换书源。");
-                        if (job != null)
-                            job.file = await Task.Run(() => Publish(work,result,job,other.folder));
+                        if (proc.ExitCode != 0 || result == null) throw new Exception("其他小说服务未能完成请求，请检查运行文件或更换书源。");
+                        job.file = await Task.Run(() => Publish(work,result,job,other.folder));
                     }
-                    finally { if (!proc.HasExited) proc.Kill(); }
+                    finally { KillWorker(proc); }
                 }
             }
             finally
             {
-                CancellationTokenSource current;
-                if (workers.TryGetValue(key, out current) && current == cancel) workers.Remove(key);
+                workers.Remove(job.id);
                 timeout.Dispose();
                 cancel.Dispose();
-                // Only this request's generated directory, never the public book library.
-                try { Directory.Delete(work,true); } catch (IOException) {} catch (UnauthorizedAccessException) {}
+                RemoveWork(work);
             }
         }
     }

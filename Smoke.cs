@@ -71,7 +71,10 @@ namespace TomatoDesktop
             await Task.Delay(400);
             using (var file = File.Create(Path.Combine(testDir,"other.png")))
                 await browser.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
-            await RunWorker(new OtherRequest { action = "check" }, "lookup", null);
+            await RunLookup(new OtherRequest { action = "check" });
+            var firstLookup = lookup;
+            await RunLookup(new OtherRequest { action = "check" });
+            if (firstLookup != lookup || lookup.HasExited) throw new Exception("Lookup JVM was not reused");
             if (Environment.GetEnvironmentVariable("NOVELHUB_LIVE_TEST") == "1")
             {
                 await browser.ExecuteScriptAsync("document.querySelector('#otherQuery').value='西游记';document.querySelector('#otherSearch').requestSubmit()");

@@ -1105,6 +1105,15 @@ p.otherPath {
   color: var(--danger);
 }
 
+.jobHeader .stateText.is-partial {
+  color: var(--warning);
+  background: var(--warning-bg);
+}
+
+.soJob .missing { margin-top: 10px; color: var(--warning); }
+.soJob .missing summary { cursor: pointer; font-size: 14px; }
+.soJob .missing p { max-height: 9rem; overflow: auto; }
+
 .soJob .k {
   margin: 8px 0 6px;
   font-variant-numeric: tabular-nums;
@@ -1367,6 +1376,15 @@ p.otherPath {
   font-weight: 500;
   color: var(--text-secondary);
 }
+
+.skip-failed {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.skip-failed input { flex: none; }
 
 #otherDialog input[type="number"] {
   width: 96px;
