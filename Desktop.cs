@@ -305,7 +305,9 @@ namespace TomatoDesktop
             {
                 var jobs = await core.Get<Core.Jobs>("/api/jobs");
                 if (OtherBusy || jobs.items.Any(j => j.state == "running" || j.state == "queued"))
-                    warning = "还有下载任务。退出会中断任务，是否继续退出？\n选择“否”可最小化到托盘并继续下载。";
+                    warning = "退出会中断当前下载，是否继续退出？\n" +
+                        (OtherBusy ? "重启后可在“其他小说”的下载任务中继续未完成的下载。\n" : "") +
+                        "选择“否”可最小化到托盘并继续下载。";
             }
             catch { warning = "无法确认下载状态，仍要退出吗？"; }
             if (closing) return;

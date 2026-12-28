@@ -28,13 +28,45 @@ public final class NovelWorker {
         pipe.println(JSONUtil.toJsonStr(Map.of("seq",seq, "type",type, "data",data)));
     }
 
-    private static String message(Throwable ex) {
+    // Upstream parsers sometimes turn exceptions into empty results. Capture transport
+    // failures on the thread of each synchronous call, without retaining response bodies.
+    private static final ThreadLocal<String> issue = new ThreadLocal<>();
+    private static final String parseError = "页面内容与书源规则不匹配，请尝试其他书源。";
+
+    static String httpError(int status) {
+        return switch (status) {
+            case 403 -> "HTTP 403，书源拒绝访问，请更换书源。";
+            case 404 -> "HTTP 404，页面不存在，请检查链接或重新搜索。";
+            case 429 -> "HTTP 429，访问过于频繁，请稍后再试。";
+            default -> "HTTP " + status + "，书源响应异常，请稍后重试或换源。";
+        };
+    }
+
+    static String message(Throwable ex) {
+        for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+            if (cause instanceof javax.net.ssl.SSLException || cause instanceof java.security.cert.CertificateException)
+                return "证书或 TLS 连接异常，请检查系统时间或换源。";
+            if (cause instanceof InterruptedIOException) return "连接书源超时，请稍后重试或换源。";
+            if (cause instanceof java.net.UnknownHostException) return "域名解析失败，请检查网络或换源。";
+            if (cause instanceof java.net.SocketException) return "连接中断，请检查网络或稍后重试。";
+            if (cause instanceof FileSystemException) return "写入或读取文件失败，请检查磁盘空间和目录权限。";
+        }
         String reason = ex.getMessage();
-        if (ex instanceof InterruptedIOException) return "连接书源超时，请稍后重试或换源。";
-        if (ex instanceof java.net.UnknownHostException) return "无法连接书源，请检查网络或换源。";
-        if (ex instanceof FileSystemException) return "写入或读取文件失败，请检查磁盘空间和目录权限。";
-        if (ex instanceof IllegalArgumentException && reason != null && reason.length() <= 90) return reason;
-        return "书源暂时不可用或页面已变更，请尝试其他书源。（" + ex.getClass().getSimpleName() + "）";
+        if (ex instanceof IllegalArgumentException && reason != null && reason.length() <= 90 && !reason.contains("<")) return reason;
+        return ex instanceof IOException ? "数据读取失败，请检查网络和磁盘空间。" : parseError;
+    }
+
+    static okhttp3.OkHttpClient withDiagnostics(okhttp3.OkHttpClient client) {
+        return client.newBuilder().addInterceptor(chain -> {
+            okhttp3.Response response;
+            try { response = chain.proceed(chain.request()); }
+            catch (IOException error) { issue.set(message(error)); throw error; }
+            if (response.isSuccessful()) return response;
+            String reason = httpError(response.code());
+            response.close();
+            issue.set(reason);
+            throw new IOException(reason);
+        }).build();
     }
 
     public static void main(String[] args) {
@@ -47,7 +79,7 @@ public final class NovelWorker {
             cfg.setCfBypass(null);
             cfg.setEnableProgressbar(0);
             cfg.setDownloadPath(Path.of(".").toAbsolutePath().normalize().toString());
-            HttpClientContext.set(OkHttpClientFactory.create(cfg));
+            HttpClientContext.set(withDiagnostics(OkHttpClientFactory.create(cfg)));
             Path cache = Path.of(args[2]);
             if ("lookup".equals(args[1])) {
                 Thread.startVirtualThread(() -> expire(cache));
@@ -82,14 +114,15 @@ public final class NovelWorker {
             current = seq;
             active = executor.submit(() -> {
                 try {
+                    issue.remove();
                     switch (action) {
-                        case "search" -> search(req.getStr("query","").strip(), sources, seq);
+                        case "search" -> search(req, sources, seq);
                         case "preview" -> preview(req.getStr("url",""), seq);
                         case "check" -> emit(seq, "checked", sources.size());
                         default -> throw new IllegalArgumentException("未知操作");
                     }
                 } catch (Exception ex) {
-                    emit(seq, "error", message(ex));
+                    emit(seq, "error", issue.get() == null ? message(ex) : issue.get());
                 }
             });
         }
@@ -107,23 +140,31 @@ public final class NovelWorker {
         } catch (Exception ex) { return false; }
     }
 
-    private static void search(String query, List<Source> sources, int seq) throws Exception {
+    static void search(JSONObject req, List<Source> all, int seq) throws Exception {
+        String query = req.getStr("query","").strip();
+        var disabled = req.getJSONArray("disabled");
+        var sources = all.stream().filter(s -> disabled == null || !disabled.contains(s.rule.getUrl())).toList();
+        if (sources.isEmpty()) throw new IllegalArgumentException("没有启用的搜索书源，请在运行状态页勾选书源。");
         if (query.isBlank() || query.length() > 100) throw new IllegalArgumentException("请输入 1 到 100 字的书名或作者。");
         // Return early matches immediately, even if another site is unavailable.
         var pool = Executors.newFixedThreadPool(6);
         try {
-            var tasks = new ExecutorCompletionService<List<SearchResult>>(pool);
+            var tasks = new ExecutorCompletionService<JSONObject>(pool);
             for (Source source : sources) tasks.submit(() -> {
-                var items = new SearchParser(source.config).parse(query);
-                return items.stream().filter(b -> matches(source.rule, b.getUrl())).limit(20).toList();
+                issue.remove();
+                var result = new JSONObject().set("source",source.rule.getName());
+                try {
+                    var items = new SearchParser(source.config).parse(query);
+                    result.set("items",items.stream().filter(b -> matches(source.rule, b.getUrl())).limit(20).toList());
+                } catch (Exception ex) {
+                    result.set("items",List.of());
+                    if (issue.get() == null) issue.set(parseError);
+                }
+                return result.set("issue",issue.get());
             });
-            int hits = 0;
             for (int n=1; n<=sources.size(); n++) {
-                List<SearchResult> items;
-                try { items = tasks.take().get(); }
-                catch (ExecutionException e) { items = List.of(); }
-                if (!items.isEmpty()) hits++;
-                emit(seq, "results", Map.of("checked", n, "total", sources.size(), "hits", hits, "items", items));
+                var result = tasks.take().get();
+                emit(seq, "results", result.set("checked",n).set("total",sources.size()));
             }
         } finally { pool.shutdownNow(); }
         emit(seq, "searched", sources.size());
@@ -134,6 +175,7 @@ public final class NovelWorker {
         try { return action.call(); }
         catch (java.io.InterruptedIOException | java.net.SocketException transientFailure) {
             Thread.sleep(1100);
+            issue.remove();
             return action.call();
         }
     }
@@ -155,7 +197,7 @@ public final class NovelWorker {
             try { return new TocParser(cfg).parseAll(url); }
             finally { toc.setBaseUri(base); }
         });
-        if (chapters.isEmpty()) throw new IllegalArgumentException("此书源没有返回目录，请换一个书源重试。");
+        if (chapters.isEmpty()) throw new IllegalArgumentException("未解析到目录，书源规则可能已失效，请换源。");
         var meta = readPage(() -> new BookParser(cfg).parse(url));
         if (Thread.interrupted()) throw new InterruptedException();
         // Only the summary crosses the WebView bridge. The host moves this file at enqueue time.
@@ -222,9 +264,10 @@ public final class NovelWorker {
             for (int attempt = 0; attempt <= retries; attempt++) {
                 if (attempt > 0) Thread.sleep(Math.min(30000L, (long)delay << Math.min(10,attempt-1)));
                 var fresh = Chapter.builder().order(chapter.getOrder()).url(chapter.getUrl()).title(chapter.getTitle()).build();
+                issue.remove();
                 rendered = parser.parse(fresh);
                 if (rendered != null && rendered.getContent() != null && !rendered.getContent().isBlank()) break;
-                if (attempt == retries) return false;
+                if (attempt == retries || (issue.get() != null && issue.get().startsWith("HTTP 4"))) return false;
             }
             store(path, rendered);
         }
@@ -264,13 +307,18 @@ public final class NovelWorker {
         int limit = concurrency <= 0 ? 4 : Math.min(4,concurrency);
         int total = end-start+1;
         List<Integer> missing = new ArrayList<>();
+        var failures = new ConcurrentHashMap<Integer,String>();
         try (var pool = Executors.newFixedThreadPool(limit)) {
             var tasks = new ExecutorCompletionService<Integer>(pool);
             for (int i=start; i<=end; i++) {
                 final int number = i;
                 var row = chapters.getJSONObject(i-1);
                 Chapter c = Chapter.builder().title(row.getStr("title")).url(row.getStr("url")).order(number).build();
-                tasks.submit(() -> render(parser,c,number,format,tmp,cache,retries,delay) ? 0 : number);
+                tasks.submit(() -> {
+                    if (render(parser,c,number,format,tmp,cache,retries,delay)) return 0;
+                    failures.put(number, Objects.toString(issue.get(),parseError));
+                    return number;
+                });
             }
             for (int n=1; n<=total; n++) {
                 int failed;
@@ -286,9 +334,11 @@ public final class NovelWorker {
         if (!missing.isEmpty()) {
             Collections.sort(missing);
             emit(0, "missing", missing);
-            if (missing.size() == total) throw new IllegalArgumentException("全部章节读取失败，请更换书源或稍后重试。");
+            String reason = "第 " + missing.get(0) + " 章：" + failures.get(missing.get(0));
+            emit(0, "diagnosis", reason);
+            if (missing.size() == total) throw new IllegalArgumentException("全部章节读取失败。" + reason);
             if (!req.getBool("skipFailed",false))
-                throw new IllegalArgumentException("部分章节读取失败，未生成文件。重新预览后可复用已缓存章节。");
+                throw new IllegalArgumentException("部分章节读取失败，未生成文件。" + reason);
         }
         new CrawlerPostHandler(cfg).handle(tmp.toFile());
         try (var files = Files.list(tmp.getParent())) {

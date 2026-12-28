@@ -31,6 +31,67 @@ namespace TomatoDesktop
             var detail = await web.CoreWebView2.ExecuteScriptAsync("['.otherHint','#otherDetails','#otherJobs','#hubNotice'].map(s=>document.querySelector(s)?.textContent?.slice(0,200))");
             throw new Exception("Failed: " + expression + " : " + result + " " + detail);
         }
+        async Task TestOtherManagement()
+        {
+            var browser = web.CoreWebView2;
+            await browser.ExecuteScriptAsync("location.hash='#status';document.querySelector('#sourceNames input').click()");
+            await Expect("document.querySelector('#sourceTotal').textContent.includes('12 / 13')");
+            if (json.Deserialize<OtherState>(File.ReadAllText(StateFile)).disabled.Count != 1)
+                throw new Exception("Source preference not persisted");
+            await browser.ExecuteScriptAsync("document.querySelector('#sourceNames input').click()");
+            await Expect("document.querySelector('#sourceTotal').textContent.includes('13 / 13')");
+            await Task.Delay(300);
+            using (var file = File.Create(Path.Combine(testDir,"sources.png")))
+                await browser.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
+
+            var nested = Directory.CreateDirectory(Path.Combine(other.folder,"合集"));
+            File.WriteAllText(Path.Combine(nested.FullName,"下册.TXT"),"test");
+            File.WriteAllText(Path.Combine(nested.FullName,"隐藏.log"),"test");
+            await browser.ExecuteScriptAsync("location.hash='#library'");
+            await Expect("document.querySelector('#otherFiles').textContent.includes('下册.TXT') && document.querySelectorAll('#otherFiles [data-action=open]').length===1");
+            if (LibraryFile(@"合集\下册.TXT") != Path.Combine(nested.FullName,"下册.TXT"))
+                throw new Exception("Incorrect nested file");
+            try { LibraryFile(@"合集\..\合集\下册.TXT"); throw new Exception("Traversal accepted"); }
+            catch (IOException) {}
+            await browser.ExecuteScriptAsync("document.querySelector('#fileFormat').value='PDF';document.querySelector('#fileFormat').dispatchEvent(new Event('change'))");
+            await Expect("document.querySelector('#fileCount').textContent==='0 个文件'");
+            await browser.ExecuteScriptAsync("document.querySelector('#fileFormat').value='';location.hash='#search'");
+            File.Delete(Path.Combine(nested.FullName,"下册.TXT"));
+
+            await browser.ExecuteScriptAsync("document.querySelector('#filterSource').replaceChildren(new Option('全部书源',''))");
+            SendOther("results",new { source="甲", issue="HTTP 429", @checked=1, total=1, items=new[] {
+                new {bookName="西游记",author="吴承恩",sourceName="甲",url="a"},
+                new {bookName="西游记",author="作者：吴承恩",sourceName="乙",url="b"},
+                new {bookName="西游记",author="佚名",sourceName="丙",url="c"}
+            }},0);
+            await Expect("document.querySelectorAll('#otherResults tbody tr').length===2 && document.querySelectorAll('.versions option').length===2 && document.querySelector('#sourceIssues').textContent.includes('429')");
+            await browser.ExecuteScriptAsync("document.querySelector('#otherSearch .clear-query').click()");
+            await Expect("document.querySelector('#sourceIssues').hidden && document.querySelector('#otherResults').hidden");
+
+            var saved = new OtherJob { id=Guid.NewGuid().ToString("N"), title="待恢复", state="running",
+                format="txt", start=2, end=4, skipFailed=true };
+            jobs.Add(saved);
+            if (!SaveOther()) throw new Exception("Queue not saved");
+            jobs.Clear();
+            InitOtherBooks(testDir);
+            if (jobs.Count != 1 || jobs[0].state != "paused" || jobs[0].start != 2 || !jobs[0].skipFailed)
+                throw new Exception("Pending download was not restored");
+            jobs.Add(new OtherJob { id=Guid.NewGuid().ToString("N"), title="已保存", state="done",
+                format="txt", start=1, end=1 });
+            State();
+            await Expect("!!document.querySelector('#otherJobs [data-resume]') && !document.querySelector('#clearDone').disabled");
+            await browser.ExecuteScriptAsync("location.hash='#jobs'");
+            await Expect("document.querySelector('#clearDone').offsetWidth>0");
+            await browser.ExecuteScriptAsync("document.querySelector('#clearDone').click();document.querySelector('#confirmOther [value=ok]').click()");
+            await Expect("document.querySelector('#clearDone').disabled && !!document.querySelector('#otherJobs [data-resume]')");
+            await browser.ExecuteScriptAsync("document.querySelector('#otherJobs [data-clear]').click();document.querySelector('#confirmOther [value=ok]').click()");
+            await Expect("!!document.querySelector('#otherJobs .is-cancelled')");
+            if (json.Deserialize<OtherState>(File.ReadAllText(StateFile)).pending.Count != 0)
+                throw new Exception("Discarded download still pending");
+            jobs.Clear();
+            State();
+            await browser.ExecuteScriptAsync("location.hash='#search'");
+        }
         async Task RunTests()
         {
             File.WriteAllText(Path.Combine(testDir, "pid.txt"), core.Pid.ToString());
@@ -75,6 +136,7 @@ namespace TomatoDesktop
             var firstLookup = lookup;
             await RunLookup(new OtherRequest { action = "check" });
             if (firstLookup != lookup || lookup.HasExited) throw new Exception("Lookup JVM was not reused");
+            await TestOtherManagement();
             if (Environment.GetEnvironmentVariable("NOVELHUB_LIVE_TEST") == "1")
             {
                 await browser.ExecuteScriptAsync("document.querySelector('#otherQuery').value='西游记';document.querySelector('#otherSearch').requestSubmit()");
@@ -83,8 +145,8 @@ namespace TomatoDesktop
                     await browser.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,file);
                 // Public search indexes vary. The direct URL exercises the same preview when this source is absent.
                 var route = await browser.ExecuteScriptAsync(
-                    "(() => { const row=Array.from(document.querySelectorAll('#otherResults tbody tr')).find(r=>r.cells[0].textContent==='西游记' && r.cells[1].textContent.includes('吴承恩') && r.cells[2].textContent==='第八中文网');" +
-                    "if(row){row.querySelector('button').click(); return 'result'}" +
+                    "(() => { const row=Array.from(document.querySelectorAll('#otherResults tbody tr')).find(r=>r.cells[0].textContent==='西游记' && r.cells[1].textContent.includes('吴承恩') && r.cells[2].textContent.includes('第八中文网'));" +
+                    "if(row){const opt=Array.from(row.querySelectorAll('option')).find(o=>o.textContent.startsWith('第八中文网'));if(opt)opt.selected=true;row.querySelector('button').click(); return 'result'}" +
                     "document.querySelector('#otherQuery').value='https://www.d8zw.com/1/1303/'; document.querySelector('#otherSearch').requestSubmit(); return 'direct'; })()");
                 File.WriteAllText(Path.Combine(testDir,"route.txt"),route);
                 const string readDetails = "document.querySelector('#otherDialog').open && !document.querySelector('#otherDetails').textContent.includes('正在读取')";
