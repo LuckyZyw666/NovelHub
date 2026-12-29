@@ -15,6 +15,16 @@ python android/core.py
 
 调试包位于 `android/app/build/outputs/apk/debug/app-debug.apk`。Release 启用 R8 和资源收缩。签名前的 APK 位于 `android/app/build/outputs/apk/release/app-release-unsigned.apk`。调试签名和发布签名不同，请勿直接覆盖安装不同签名的包。卸载前先导出需要保留的书籍。
 
+macOS 和 Linux 可在仓库根目录执行以下命令，生成可与正式版并存的 ARM64 测试包。
+
+```sh
+./android/build-debug.sh
+```
+
+脚本会复用 `target/android` 下已准备好的 Corretto 17、Gradle 8.10.2 和 SDK，也可以使用系统的 JDK、`ANDROID_HOME` 和仓库的 Gradle Wrapper。首次构建完成后可以加 `--offline` 使用已缓存的依赖。测试、签名和资源校验通过后，安装包与 SHA-256 校验文件保存在 `dist/android/`。
+
+脚本传入的 `-PsideBySide=true` 只影响调试包，Windows 也可使用。应用会显示为“NovelHub 测试版”，包名为 `com.novelhub.android.debug`，有独立的私有书库和设置。后续要覆盖更新这个测试版，需保留同一份调试签名。使用本地 SDK 时请保留 `target/android/android-home/debug.keystore`，不要提交到仓库。正式版仍使用原包名和发布签名流程。
+
 本机临时工具链如果已在 target/android 下准备好，可复用它构建。路径只写入本机配置，仓库不包含 SDK。
 
 ```powershell

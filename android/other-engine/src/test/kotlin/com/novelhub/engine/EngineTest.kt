@@ -138,7 +138,7 @@ class EngineTest {
                 val req = chain.request()
                 val path = req.url.encodedPath
                 val body = when (path) {
-                    "/book" -> (1..6).joinToString("") { "<li><a href='/c$it'>第$it 章</a></li>" }
+                    "/book" -> "<h1>并发测试</h1>" + (1..6).joinToString("") { "<li><a href='/c$it'>第$it 章</a></li>" }
                     else -> {
                         val now = inFlight.incrementAndGet()
                         peak.accumulateAndGet(now, Math::max)
@@ -158,6 +158,7 @@ class EngineTest {
                 assertTrue("expected concurrency > 1, got ${peak.get()}", peak.get() >= 2)
                 val txt = folder.resolve(done.getString("file")).readText()
                 val order = (1..6).map { txt.indexOf("正文/c$it") }
+                assertTrue(order.all { it >= 0 })
                 assertEquals(order.sorted(), order)
             }
             val errRules = """[{"name":"错误源","url":"http://test.example/",
@@ -170,7 +171,7 @@ class EngineTest {
                 val req = chain.request()
                 when (req.url.encodedPath) {
                     "/book2" -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                        .body("<li><a href='/c403'>禁</a></li><li><a href='/c429'>限</a></li>".toResponseBody()).build()
+                        .body("<h1>重试测试</h1><li><a href='/c403'>禁</a></li><li><a href='/c429'>限</a></li>".toResponseBody()).build()
                     "/c403" -> {
                         hits403.incrementAndGet()
                         Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
@@ -189,8 +190,8 @@ class EngineTest {
             }.build()
             OtherBooksEngine(errRules, dir.resolve("errBooks"), dir.resolve("errCache"), stateFile, { errEvents.offer(it) }, errClient).use { e ->
                 e.handle(json("action" to "preview", "url" to "https://test.example/book2"))
-                var previewed = false
-                while (!previewed) previewed = errEvents.poll(5, TimeUnit.SECONDS)?.getString("type") == "preview"
+                val preview = errEvents.poll(5, TimeUnit.SECONDS) ?: error("missing preview")
+                assertEquals(preview.toString(), "preview", preview.getString("type"))
                 e.handle(json("action" to "download", "url" to "https://test.example/book2",
                     "format" to "txt", "start" to 1, "end" to 2, "skipFailed" to true))
                 var partial = false

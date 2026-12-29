@@ -43,6 +43,7 @@ android {
         targetSdk = 35
         versionCode = versions.getProperty("versionCode").toInt()
         versionName = versions.getProperty("versionName")
+        manifestPlaceholders["appLabel"] = "NovelHub"
         ndk { abiFilters += "arm64-v8a" }
     }
     compileOptions {
@@ -51,6 +52,13 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildTypes {
+        debug {
+            if (providers.gradleProperty("sideBySide").orNull == "true") {
+                applicationIdSuffix = ".debug"
+                versionNameSuffix = "-debug"
+                manifestPlaceholders["appLabel"] = "NovelHub 测试版"
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
