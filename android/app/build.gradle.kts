@@ -1,6 +1,36 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     kotlin("android")
+}
+
+val versions = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val rulesFile = file("src/main/assets/rules/main.json")
+val generateRulesMeta by tasks.registering {
+    inputs.file(rulesFile)
+    inputs.file(rootProject.file("version.properties"))
+    val output = layout.buildDirectory.dir("generated/rulesAssets")
+    outputs.dir(output)
+    doLast {
+        val data = rulesFile.readBytes()
+        val meta = mapOf(
+            "schemaVersion" to versions.getProperty("rulesSchemaVersion").toInt(),
+            "rulesVersion" to versions.getProperty("rulesVersion").toInt(),
+            "sha256" to MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) },
+            "count" to (JsonSlurper().parse(data) as List<*>).size,
+            "source" to "bundled"
+        )
+        output.get().file("rules/meta.json").asFile.apply {
+            parentFile.mkdirs()
+            writeText(JsonOutput.toJson(meta))
+        }
+    }
 }
 
 android {
@@ -11,8 +41,8 @@ android {
         applicationId = "com.novelhub.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0-alpha01"
+        versionCode = versions.getProperty("versionCode").toInt()
+        versionName = versions.getProperty("versionName")
         ndk { abiFilters += "arm64-v8a" }
     }
     compileOptions {
@@ -43,8 +73,9 @@ val sharedAssets by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("generated/sharedAssets"))
 }
 android.sourceSets["main"].assets.srcDir(sharedAssets)
+android.sourceSets["main"].assets.srcDir(generateRulesMeta)
 tasks.named("preBuild") {
-    dependsOn(sharedAssets)
+    dependsOn(sharedAssets, generateRulesMeta)
     doFirst {
         check(file("src/main/jniLibs/arm64-v8a/libtomatocore.so").isFile) {
             "Run python android/core.py from the repository root first."

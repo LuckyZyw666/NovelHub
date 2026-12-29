@@ -13,7 +13,9 @@ if (!(Test-Path -LiteralPath $unsigned)) { throw 'Run :app:assembleRelease first
 if (!(Test-Path -LiteralPath $key)) { throw "Missing PKCS12 file $key" }
 
 New-Item -Type Directory -Path $Output -Force | Out-Null
-$apk = Join-Path $Output 'NovelHub-1.0.0-alpha01-arm64-v8a.apk'
+$env:ANDROID_HOME = $Sdk
+$version = ConvertFrom-StringData (Get-Content -Raw "$PSScriptRoot/version.properties")
+$apk = Join-Path $Output "NovelHub-$($version.versionName)-arm64-v8a.apk"
 $temporary = Join-Path $Output "signed-$([guid]::NewGuid()).apk"
 $localPassword = !$env:NOVELHUB_KEY_PASSWORD
 try {
