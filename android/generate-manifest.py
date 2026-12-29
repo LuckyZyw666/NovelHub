@@ -1,11 +1,11 @@
 """Generate Release assets from a verified, signed ARM64 APK."""
 import argparse
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 from pathlib import Path
 import subprocess
 from urllib.parse import urlsplit
-from release import HERE, NAME, CODE, ASSET, RULES, digest, metadata, tool, verify_version
+from release import HERE, NAME, CODE, ASSET, digest, metadata, tool, verify_version
 
 REPO = "LuckyZyw666/NovelHub"
 BASE = f"https://github.com/{REPO}/releases"
@@ -30,6 +30,8 @@ def main():
     parser.add_argument("apk", type=Path)
     parser.add_argument("--notes", required=True)
     parser.add_argument("--rules-notes", default="")
+    parser.add_argument("--published-at", type=date.fromisoformat, help="Original APK release date (YYYY-MM-DD)")
+    parser.add_argument("--min-app-version-code", type=int, default=1, help="Minimum app build for these rules")
     parser.add_argument("--mirror", action="append", type=prefix, default=[])
     parser.add_argument("--apk-mirror", action="append", type=https, default=[])
     parser.add_argument("--rules-mirror", action="append", type=https, default=[])
@@ -40,6 +42,8 @@ def main():
     apk = args.apk
     if apk.name != ASSET:
         parser.error(f"Expected {ASSET}")
+    if not 1 <= args.min_app_version_code <= CODE:
+        parser.error("Invalid minimum build for rules")
     verify_version(apk)
     subprocess.run([tool("apksigner"), "verify", apk], check=True)
     now = datetime.now(timezone.utc)
@@ -48,11 +52,11 @@ def main():
     rules = metadata()
     data = dict(schemaVersion=1, updatedAt=now.strftime("%Y-%m-%dT%H:%M:%SZ"), mirrors=args.mirror,
                 android=dict(versionCode=CODE, versionName=NAME, minSupportedVersionCode=1,
-                             forceUpdate=False, publishedAt=day, notes=args.notes, assetName=ASSET,
+                             forceUpdate=False, publishedAt=str(args.published_at or day), notes=args.notes, assetName=ASSET,
                              url=f"{BASE}/download/v{NAME}/{ASSET}", mirrorUrls=args.apk_mirror,
                              size=apk.stat().st_size, sha256=sha, releasePageUrl=f"{BASE}/tag/v{NAME}"),
                 rules=dict(schemaVersion=rules["schemaVersion"], version=rules["rulesVersion"],
-                           minAppVersionCode=1, updatedAt=day, notes=args.rules_notes, url=args.rules_url,
+                           minAppVersionCode=args.min_app_version_code, updatedAt=day, notes=args.rules_notes, url=args.rules_url,
                            mirrorUrls=args.rules_mirror, sha256=rules["sha256"], count=rules["count"]),
                 ios=None)
     args.output.mkdir(parents=True, exist_ok=True)

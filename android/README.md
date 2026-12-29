@@ -1,8 +1,8 @@
-# NovelHub Android 1.0.0-alpha01
+# NovelHub Android
 
 支持 ARM64 手机，最低 Android 8.0（API 26），目标 API 35。需要支持现代 JavaScript 和 HTML dialog 的 Android System WebView。
 
-[NovelHub v1.1.0](https://github.com/LuckyZyw666/NovelHub/releases/tag/v1.1.0) 提供已通过真机测试的签名包 `NovelHub-1.0.0-alpha01-arm64-v8a.apk`。本次直接发布测试通过的文件，Android 系统中显示的应用版本为 1.0.0-alpha01。
+[NovelHub v1.1.0](https://github.com/LuckyZyw666/NovelHub/releases/tag/v1.1.0) 提供已通过真机测试的签名包 `NovelHub-1.0.0-alpha01-arm64-v8a.apk`。该版本尚无应用内更新入口。首次升级需要手动安装同签名的新 APK，之后可在“设置 → 偏好设置 → 版本与更新”中检查。
 
 ## 构建
 
@@ -10,7 +10,7 @@
 
 ```powershell
 python android/core.py
-.\android\gradlew.bat -p android :other-engine:test :app:lintRelease :app:assembleDebug :app:assembleRelease
+.\android\gradlew.bat -p android :other-engine:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintRelease :app:assembleDebug :app:assembleRelease
 ```
 
 调试包位于 `android/app/build/outputs/apk/debug/app-debug.apk`。Release 启用 R8 和资源收缩。签名前的 APK 位于 `android/app/build/outputs/apk/release/app-release-unsigned.apk`。调试签名和发布签名不同，请勿直接覆盖安装不同签名的包。卸载前先导出需要保留的书籍。
@@ -47,6 +47,29 @@ $env:GRADLE_USER_HOME = "$PWD\target\android\gradle-home"
 
 PowerShell 7 下运行 `./android/sign.ps1`。默认读取用户目录下 .android/novelhub-signing/novelhub.p12，别名 novelhub，以及由 Windows DPAPI 保护的 password.dpapi。可用 -KeyDirectory 指定密钥目录，并通过 NOVELHUB_KEY_PASSWORD 环境变量传入密码。脚本检查签名、对齐、核心、规则与许可证，在 dist/android 写入 APK 和 SHA256SUMS.txt。不要提交密钥或密码。DPAPI 密文依赖当前 Windows 用户环境，迁移构建机前应单独安全备份密钥和密码。
 
+## 发布应用与书源规则
+
+1. 修改 [version.properties](version.properties)。发布 APK 时递增 `versionCode`，修改 `versionName`。修改书源时递增 `rulesVersion`，只有解析协议不兼容时才更改 `rulesSchemaVersion`。番茄核心有独立版本。
+2. 在仓库根目录按上文构建并用原发布密钥签名。设置 `ANDROID_HOME` 指向 SDK，确保可执行 Build Tools 35.0.0 的 aapt2 和 apksigner。清单脚本校验签名是否有效，发布前还需将证书指纹与上一版正式包比对。
+3. 生成清单。以下命令将书源 URL 固定到已推送的提交，避免后续修改 main 导致摘要失效。
+
+```powershell
+$version = ConvertFrom-StringData (Get-Content -Raw android/version.properties)
+$apk = "dist/android/NovelHub-$($version.versionName)-arm64-v8a.apk"
+$rev = git rev-parse HEAD
+python android/generate-manifest.py $apk --notes "支持应用内更新和书源热更新" --rules-notes "内置书源" --rules-url "https://raw.githubusercontent.com/LuckyZyw666/NovelHub/$rev/android/app/src/main/assets/rules/main.json"
+```
+
+4. 在对应的 `v<versionName>` GitHub Release 上传签名 APK、`latest.json` 和 `SHA256SUMS.txt`，并将该版本设为 Latest。客户端固定读取 [最新清单](https://github.com/LuckyZyw666/NovelHub/releases/latest/download/latest.json)。仅推送代码不会发布更新。清单协议版本为 1，保留 `ios: null`。
+5. 单独发布规则时，使用原签名 APK、原应用版本号和原应用说明，补充 `--published-at YYYY-MM-DD` 保留原发布日期。可用 `--min-app-version-code` 限定最低兼容版本。先发布新规则，再替换该 Release 中的清单和校验文件。
+
+### 镜像、安装与恢复
+
+- 默认不内置代理。可重复传入 `--mirror` 指定 HTTPS 前缀，或通过 `--apk-mirror` 和 `--rules-mirror` 指定完整下载地址。自定义前缀按 `https://mirror.example/https://github.com/…` 拼接。设置页可测试连接、保存或清空前缀。下载会优先重试仍在候选列表中的成功镜像，最终回退直连。
+- 默认每 12 小时最多在启动时检查一次，失败不弹窗。规则只在用户选择更新后安装。规则没有独立签名，应用前还需直连 GitHub 核对官方清单。校验失败或无法核对时继续用当前规则。测试版不提示安装正式 APK。
+- APK 经大小、摘要、包名、版本和签名校验后，由系统安装器确认。未知来源安装需在系统设置授权。书源更新保留进行中任务，安装 APK 会中断任务。
+- 本地规则保存在应用私有的 `files/rules/`。不兼容、损坏或版本低于内置规则时会回退。可点“恢复内置规则”手动切回。重新下载规则允许刷新同一版本。
+
 ## 验证
 
 ```powershell
@@ -64,11 +87,12 @@ python android/smoke-core.py
 
 ### 真机回归测试清单
 
-在 Android 10、12、14、15 的 ARM64 设备上核对以下项目。
+在 Android 8、10、12、14、15 的 ARM64 设备上核对以下项目。
 
 - 从签名 APK 冷启动，验证双源搜索、预览、选章和完成通知。对有权获取的内容进行测试。
 - 锁屏至少 5 分钟，检查进度、取消、弱网、断网后恢复、通知拒绝和返回手势。
 - 检查公共目录、重复文件名、第三方阅读器打开及分享。记录长书的峰值内存与电池消耗。
-- 确认签名更新安装保留应用数据。
+- 在两份同签名、含更新功能的 Release 包间测试升级。先拒绝再授予未知来源安装权限，检查返回后继续安装、下载任务中断提醒、浏览器兜底及取消下载清理。
+- 核对升级后书库、历史和设置是否保留，冷启动时检查旧 APK 清理。模拟断网、损坏的规则、同版本重下及新版 APK 自带较新规则的回退行为。
 
 APK 内的 assets/licenses 包含 [Tomato MIT](../licenses/Tomato-MIT.txt)、[AGPL-3.0](../licenses/AGPL-3.0.txt)、so-novel 免责声明及修改源码链接。公开分发时应同时提供与该构建匹配的源码。

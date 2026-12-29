@@ -19,7 +19,7 @@ fi
 tools="${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}/build-tools/35.0.0"
 
 python3 android/core.py
-"$gradle" -p android -PsideBySide=true :other-engine:test :app:assembleDebug "$@"
+"$gradle" -p android -PsideBySide=true :other-engine:test :app:testDebugUnitTest :app:assembleDebug "$@"
 apk=android/app/build/outputs/apk/debug/app-debug.apk
 "$tools/apksigner" verify --verbose "$apk"
 "$tools/zipalign" -c -P 16 4 "$apk"

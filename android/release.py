@@ -38,5 +38,7 @@ def verify_version(path, allow_debug=False):
     expected = [("com.novelhub.android", str(CODE), NAME)]
     if allow_debug:
         expected.append(("com.novelhub.android.debug", str(CODE), NAME + "-debug"))
+    if not allow_debug and "application-debuggable" in out:
+        raise ValueError("Debug APK cannot be published")
     if not match or match.groups() not in expected:
         raise ValueError(f"Unexpected package or version, expected {expected}")
