@@ -100,6 +100,10 @@ class MainActivity : Activity() {
     }
 
     private fun receive(message: String) {
+        if (message.startsWith("update:") || message.startsWith("rules:")) {
+            hub.updates.receive(this, message)
+            return
+        }
         if (message.startsWith("so:")) {
             val raw = message.removePrefix("so:")
             val body = runCatching { JSONObject(raw) }.getOrNull() ?: return

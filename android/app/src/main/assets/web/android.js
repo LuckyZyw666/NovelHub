@@ -109,8 +109,9 @@
         tomato:true, query:decodeURIComponent(link.pathname.slice('/download/'.length))}));
     });
     document.querySelectorAll('[data-tab="yaml"], [data-tab="full"]').forEach(el => el.hidden = true);
+    setupUpdates();
     for (const section of document.querySelectorAll('#config, [data-page="config"]')) {
-      section.insertAdjacentHTML('beforeend', '<p>NovelHub · 免费开源 · <a href="https://github.com/LuckyZyw666/NovelHub/tree/android">Android 修改源码</a></p><p class="k">Tomato 2.5.3 · MIT ／ so-novel 1.12.1 · AGPL-3.0</p>');
+      section.insertAdjacentHTML('beforeend', '<p>NovelHub · 免费开源 · <a href="https://github.com/LuckyZyw666/NovelHub/tree/main/android">Android 修改源码</a></p><p class="k">Tomato 2.5.3 · MIT ／ so-novel 1.12.1 · AGPL-3.0</p>');
       section.insertAdjacentHTML('beforeend', '<p class="k">锁屏后下载中断时，可在系统设置的应用电池管理中允许 NovelHub 后台运行。</p><div class="actions"><button type="button" class="sm batteryBtn">后台电池设置</button><span class="k batteryStatus"></span></div>');
     }
     const updateBattery = ignoring => {
@@ -126,4 +127,140 @@
     });
     hubBridge.post('battery:status');
   });
+
+  function setupUpdates() {
+    const cards = [];
+    const dialog = document.createElement('dialog');
+    dialog.id = 'hubUpdate';
+    dialog.setAttribute('aria-labelledby', 'hubUpdateTitle');
+    dialog.innerHTML = `
+      <h3 id="hubUpdateTitle"></h3>
+      <p class="k updateInfo"></p>
+      <div class="updateNotes"></div>
+      <div class="updateTransfer" hidden>
+        <progress aria-label="安装包下载进度"></progress>
+        <div class="k"></div>
+      </div>
+      <p role="status" class="updateMessage"></p>
+      <div class="updateActions">
+        <button class="primary" data-send="update:download">下载更新</button>
+        <button class="primary" data-send="update:install">立即安装</button>
+        <button data-send="update:cancel">取消下载</button>
+        <button data-send="later">稍后</button>
+      </div>
+      <div class="updateActions secondary">
+        <button data-send="update:browser">浏览器下载</button>
+        <button data-send="update:ignore">忽略此版本</button>
+      </div>`;
+    document.body.append(dialog);
+    const post = command => hubBridge.post(command);
+    const open = () => {
+      if (!dialog.open && !document.querySelector('dialog[open],.modal:not(.hidden)')) dialog.showModal();
+    };
+    dialog.onclick = event => {
+      const action = event.target.closest('button')?.dataset.send;
+      if (!action) return;
+      if (action === 'later' || action === 'update:ignore') dialog.close();
+      if (action !== 'later') post(action);
+    };
+
+    for (const section of document.querySelectorAll('#config, #otherPage [data-page="config"]')) {
+      const card = document.createElement('div');
+      card.className = 'card hubUpdates';
+      card.innerHTML = `
+        <h3>版本与更新</h3>
+        <div class="updateLine"><div><strong>NovelHub</strong><div class="k appBuild"></div></div>
+          <button type="button" class="sm primary" data-send="update:check">检查更新</button></div>
+        <button type="button" data-send="show" hidden></button>
+        <label class="updateLine">启动时自动检查更新<input type="checkbox" class="autoUpdate"></label>
+        <div class="ruleBlock">
+          <strong>书源规则</strong><div class="k ruleVersion"></div>
+          <p class="ruleNotice"></p>
+          <div class="updateActions">
+            <button type="button" class="sm" data-send="rules:update">更新书源规则</button>
+            <button type="button" class="sm" data-send="rules:reset">恢复内置规则</button>
+          </div>
+        </div>
+        <details><summary>网络与镜像</summary>
+          <p class="k">仅填写可信的 HTTPS 加速前缀。镜像可以读取或修改更新清单，留空默认直连 GitHub。</p>
+          <input class="mirrorUrl" type="url" spellcheck="false" autocomplete="off"
+            aria-label="自定义镜像前缀" placeholder="https://mirror.example.com/">
+          <div class="updateActions">
+            <button type="button" class="sm" data-send="save">保存</button>
+            <button type="button" class="sm" data-send="test">测试连接</button>
+            <button type="button" class="sm" data-send="clear">清空</button>
+          </div>
+          <p class="k updateReport"></p>
+          <button type="button" class="sm" data-send="rules:check">检查书源</button>
+          <button type="button" class="sm" data-send="rules:update:force">重新下载规则</button>
+        </details>
+        <div class="updateMessage" role="status"></div>
+        <button type="button" class="sm" data-send="update:cancel" hidden>取消</button>`;
+      section.append(card);
+      cards.push(card);
+      const input = card.querySelector('.mirrorUrl');
+      card.querySelector('.autoUpdate').onchange = event => post('update:auto:' + event.target.checked);
+      card.onclick = event => {
+        const action = event.target.closest('button')?.dataset.send;
+        if (!action) return;
+        if (action === 'show') return open();
+        if (action === 'save' || action === 'clear') {
+          if (action === 'clear') input.value = '';
+          return post('update:mirror:' + input.value.trim());
+        }
+        if (action === 'test') return post('update:test:' + input.value.trim());
+        post(action);
+      };
+    }
+    const mb = bytes => (bytes / 1048576).toFixed(1) + ' MB';
+    const phases = {check:'正在检查更新…', download:'正在下载更新…', rules:'正在更新书源…', test:'正在测试连接…'};
+    let savedMirror;
+    hubBridge.onMessage(event => {
+      if (event?.type !== 'update') return;
+      const d = event.data;
+      const release = d.release;
+      const downloading = d.phase === 'download';
+      const status = phases[d.phase] || d.message || '';
+      const nav = document.querySelector('#navigation a[href="#config"]');
+      nav?.classList.toggle('hasUpdate', !!(d.ruleUpdate || release && !release.ignored));
+      for (const card of cards) {
+        const find = selector => card.querySelector(selector);
+        find('.appBuild').textContent = 'v' + d.name + ' (build ' + d.code + ')' + (d.debug ? ' · 测试版，不覆盖正式版' : '');
+        find('.ruleVersion').textContent = (d.remote ? '在线' : '内置') + ' v' + d.version + ' · ' + d.count + ' 个书源';
+        find('.ruleNotice').textContent = d.ruleUpdate ? '可用 v' + d.ruleUpdate +
+          (d.compatible ? '  ' + (d.ruleNotes || '') : ' · 请先升级应用') : '';
+        find('.autoUpdate').checked = d.auto;
+        if (savedMirror !== d.mirror) find('.mirrorUrl').value = d.mirror;
+        find('.updateReport').textContent = d.diagnostic || '';
+        find('.updateMessage').textContent = status;
+        const show = find('[data-send="show"]');
+        show.hidden = !release || release.ignored && !downloading && !release.ready;
+        if (release) show.textContent = (downloading ? '查看下载进度' : release.ready ? '安装更新' : '查看更新') + ' · v' + release.name;
+        for (const button of card.querySelectorAll('button')) {
+          button.disabled = !!d.phase && !['show','update:cancel'].includes(button.dataset.send);
+        }
+        find('[data-send="rules:reset"]').disabled = !d.remote || !!d.phase;
+        find('[data-send="update:cancel"]').hidden = !d.phase;
+      }
+      savedMirror = d.mirror;
+      if (!release) return dialog.close();
+      const find = selector => dialog.querySelector(selector);
+      find('h3').textContent = (release.required ? '需要更新至 ' : 'NovelHub ') + 'v' + release.name;
+      find('.updateInfo').textContent = release.date + ' · ' + mb(release.size);
+      find('.updateNotes').textContent = release.notes || '暂无更新说明';
+      find('.updateTransfer').hidden = !downloading;
+      const progress = find('progress');
+      progress.max = release.size;
+      progress.value = d.bytes;
+      find('.updateTransfer .k').textContent = [d.source, Math.floor(d.bytes * 100 / release.size) + '%',
+        mb(d.bytes) + ' / ' + mb(release.size)].filter(Boolean).join(' · ');
+      find('.updateMessage').textContent = downloading || d.show ? '' : status;
+      find('[data-send="update:download"]').hidden = downloading || release.ready;
+      find('[data-send="update:install"]').hidden = !release.ready;
+      find('[data-send="update:cancel"]').hidden = !downloading;
+      find('[data-send="update:ignore"]').hidden = downloading || release.required || release.ready;
+      if (d.show) open();
+    });
+    window.addEventListener('load', () => post('update:status'), {once:true});
+  }
 })();

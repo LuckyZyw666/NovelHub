@@ -13,10 +13,27 @@ const html = read(templates + '/index.html').replaceAll('{{WEB_BASE_PATH}}','')
   const browser = await chromium.launch({executablePath:process.env.CHROME,channel:process.env.CHROME ? undefined : 'chrome'});
   try {
     const page = await browser.newPage({hasTouch:true,isMobile:true});
+    page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(() => {
+      const state = {name:'1.2.0',code:2,auto:true,mirror:'',version:1,count:16,phase:'',bytes:0};
+      window.updateCommands = [];
       window.AndroidBridge = {post(raw) {
+        if (/^(update|rules):/.test(raw)) {
+          window.updateCommands.push(raw);
+          state.show = raw === 'update:check';
+          if (state.show) state.release = {name:'1.3.0',date:'2026-12-29',size:8388608,
+            notes:'<b>更新说明</b>\n' + '书源'.repeat(80)};
+          if (raw === 'update:download') Object.assign(state,{phase:'download',bytes:4194304,source:'镜像'});
+          if (raw === 'update:cancel') Object.assign(state,{phase:'',message:'已取消'});
+          if (raw === 'rules:update') Object.assign(state,{remote:true,version:2});
+          if (raw === 'rules:reset') Object.assign(state,{remote:false,version:1});
+          if (raw.startsWith('update:mirror:')) state.mirror = raw.slice('update:mirror:'.length);
+          if (raw.startsWith('update:test:')) state.diagnostic = '直连 98 ms · 成功';
+          window.__hubEmit({type:'update',data:state});
+          return;
+        }
         if (!raw.startsWith('so:')) return;
         const {action,seq} = JSON.parse(raw.slice(3));
         const emit = (type,data)=>setTimeout(()=>window.__hubEmit({type,data,seq}), 0);
@@ -54,6 +71,34 @@ const html = read(templates + '/index.html').replaceAll('{{WEB_BASE_PATH}}','')
         await page.waitForSelector('#'+hash+'.active',{timeout:2000});
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
       }
+      await page.evaluate(()=>location.hash='config');
+      const card = page.locator('#config .hubUpdates');
+      assert.match(await card.locator('.appBuild').textContent(), /1\.2\.0/);
+      await card.locator('[data-send="update:check"]').click();
+      const dialog = page.locator('#hubUpdate');
+      assert.ok(await dialog.isVisible());
+      assert.equal(await dialog.locator('b').count(), 0);
+      assert.ok(await dialog.evaluate(d=>d.scrollWidth <= d.clientWidth + 1));
+      await dialog.locator('[data-send="update:download"]').click();
+      assert.match(await dialog.locator('.updateTransfer').textContent(),/50%/);
+      if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/update'+width+mode+'.png'});
+      await dialog.locator('[data-send="update:cancel"]').click();
+      assert.equal(await dialog.locator('.updateMessage').textContent(),'已取消');
+      await page.evaluate(()=>window.__hubEmit({type:'update',data:{bytes:8388608,release:{name:'1.3.0',size:8388608,ready:true}}}));
+      await dialog.locator('[data-send="update:install"]').click();
+      assert.ok(await page.evaluate(()=>window.updateCommands.includes('update:install')));
+      await dialog.locator('[data-send="later"]').click();
+      await card.locator('summary').click();
+      await card.locator('.mirrorUrl').fill('https://mirror.example/');
+      await card.locator('[data-send="save"]').click();
+      await card.locator('[data-send="test"]').click();
+      assert.match(await card.locator('.updateReport').textContent(), /98 ms/);
+      await card.locator('[data-send="rules:update"]').click();
+      assert.match(await card.locator('.ruleVersion').textContent(), /在线 v2/);
+      await card.locator('[data-send="rules:reset"]').click();
+      assert.match(await card.locator('.ruleVersion').textContent(), /内置 v1/);
+      if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/settings'+width+mode+'.png'});
+      await page.evaluate(()=>location.hash='search');
       await page.click('#others');
       await page.fill('#otherQuery','西游记');
       await page.click('#otherSearch button[type=submit]');
@@ -65,6 +110,7 @@ const html = read(templates + '/index.html').replaceAll('{{WEB_BASE_PATH}}','')
           .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+1).map(el=>el.className+':'+el.scrollWidth));
         assert.deepEqual(overflow,[],[width,mode,hash,...overflow].join(' '));
       }
+      assert.equal(await page.locator('#otherPage .hubUpdates').count(), 1);
       assert.deepEqual(errors,[]);
       console.log('OK',width,mode);
     }

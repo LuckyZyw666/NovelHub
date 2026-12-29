@@ -98,3 +98,35 @@ body.is-android {
 .is-android .classics button:is(:hover,:focus-visible) .cover { transform:none; }
 .is-android #sourceNames label { min-height:44px; display:flex; align-items:center; }
 .is-android .search-banner .clear-query { width:44px; }
+
+.is-android .hubUpdates { margin:16px 0; display:grid; gap:12px; }
+.is-android :is(.hubUpdates,#hubUpdate) h3 { font-size:18px; margin:0; color:var(--text-main); }
+.is-android .updateLine { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:44px; }
+.is-android .updateLine button { flex:none; }
+.is-android .autoUpdate { width:21px; height:21px; accent-color:var(--bamboo); }
+.is-android .updateActions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+.is-android .updateActions button { flex:1 0 auto; }
+.is-android .hubUpdates :is(details,.ruleBlock) { border-top:1px solid var(--border-light); padding-top:12px; }
+.is-android .hubUpdates summary { line-height:40px; font-weight:600; }
+.is-android .mirrorUrl {
+  width:100%; box-sizing:border-box; padding:10px; color:var(--text-main);
+  background:var(--input-bg); border:1px solid var(--border); border-radius:10px;
+}
+.is-android .updateReport { margin:8px 0; }
+.is-android .hubUpdates details .updateActions { margin-bottom:10px; }
+.is-android :is(.updateMessage,.ruleNotice,.updateReport,.updateNotes) { white-space:pre-wrap; overflow-wrap:anywhere; }
+.is-android :is(.updateMessage,.ruleNotice) { font-size:14px; color:var(--bamboo); }
+.is-android :is(.updateMessage,.ruleNotice,.updateReport):empty { display:none; }
+.is-android #hubUpdate {
+  margin:auto; background:var(--surface); color:var(--text-main); box-sizing:border-box;
+  border:1px solid var(--border); border-radius:18px; max-width:420px; max-height:85vh;
+}
+.is-android #hubUpdate::backdrop { background:#11181480; }
+.is-android .updateNotes { font-size:15px; line-height:1.65; max-height:34vh; overflow:auto; margin:14px 0; }
+.is-android #hubUpdate progress { width:100%; accent-color:var(--bamboo); }
+.is-android #hubUpdate .secondary button { background:none; border:0; color:var(--text-secondary); box-shadow:none; }
+.is-android #navigation a.hasUpdate { position:relative; }
+.is-android #navigation a.hasUpdate::after {
+  content:""; display:block; position:absolute; top:4px; left:calc(50% + 10px);
+  width:8px; height:8px; border-radius:50%; background:var(--primary);
+}

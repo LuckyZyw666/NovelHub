@@ -2,6 +2,7 @@ package com.novelhub.android
 
 import android.app.Application
 import com.novelhub.android.update.ApkUpdater
+import com.novelhub.android.update.UpdateController
 import com.novelhub.android.update.RulesUpdater
 import com.novelhub.android.update.AppVersion
 import com.novelhub.android.bridge.AndroidBridge
@@ -19,6 +20,7 @@ class Hub : Application() {
         apkUpdater = ApkUpdater(this)
     }
 
+    internal val updates by lazy { UpdateController(this) }
     val core by lazy { TomatoCoreRunner(this) }
     @Volatile var downloading = false
     @Volatile var monitoringTomato = false
