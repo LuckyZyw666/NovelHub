@@ -93,6 +93,8 @@ tasks.named("preBuild") {
 
 dependencies {
     implementation(project(":other-engine"))
+    testImplementation("org.json:json:20240303")
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
