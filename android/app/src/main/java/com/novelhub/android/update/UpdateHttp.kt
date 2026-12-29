@@ -108,6 +108,16 @@ internal class UpdateHttp(base: OkHttpClient = shared) {
         UpdateManifest.parse(out.toString("UTF-8"))
     }
 
+    // APKs also have a package signature. Rules have no signature of their own, so a
+    // single proxy must never get to choose both the digest and the rule bytes.
+    fun fetchRulesManifest(urls: List<Endpoint>): Fetch<UpdateManifest> {
+        val result = fetchManifest(urls)
+        if (result.source.url == MANIFEST) return result
+        val official = fetchManifest(listOf(Endpoint(MANIFEST)))
+        if (official.value.rules != result.value.rules) throw IOException("镜像与官方书源清单不一致")
+        return official.copy(report = result.report + "\n" + official.report)
+    }
+
     fun downloadFile(urls: List<Endpoint>, part: File, size: Long?, expectedHash: String,
                      progress: Progress = { _, _ -> }, validate: (File) -> Unit = {}): Fetch<File> {
         part.parentFile?.mkdirs()

@@ -46,6 +46,15 @@ class UpdateTest {
             .body(body(it.request()).toResponseBody()).build()
     }.build())
 
+    @Test fun mirroredRulesRequireIndependentDigest() {
+        val sources = MirrorResolver(mirror).urls(MANIFEST)
+        val divergent = fake { if (it.url.host == "m.example") manifest.replace(hash, "a".repeat(64)) else manifest }
+        assertThrows(IOException::class.java) { divergent.fetchRulesManifest(sources) }
+        val offline = fake { if (it.url.host != "m.example") throw IOException("offline") else manifest }
+        assertThrows(IOException::class.java) { offline.fetchRulesManifest(sources) }
+        assertEquals(hash, fake { manifest }.fetchRulesManifest(sources).value.rules.asset.sha256)
+    }
+
     @Test fun fallbackIntegrityAndCancel() {
         val result = fake { if (it.url.host == "m.example") throw java.net.SocketTimeoutException() else manifest }
             .fetchManifest(endpoints)

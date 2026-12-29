@@ -48,7 +48,7 @@ internal class ApkUpdater(private val hub: Hub) {
 
     private val cleanup = worker.submit {
         directory.listFiles().orEmpty().forEach { file ->
-            if (file.extension == "part" || file.extension == "apk" &&
+            if (file.name == "checking.apk" || file.extension == "part" || file.extension == "apk" &&
                 (runCatching { pm.getPackageArchiveInfo(file.path, 0)?.code }.getOrNull() ?: 0) <= current.code) {
                 file.delete()
             }
@@ -69,14 +69,20 @@ internal class ApkUpdater(private val hub: Hub) {
         cleanup.get()
         require(release.available(current))
         val part = File(directory, "novelhub.part")
+        // Some package parsers expect an .apk extension even for archive inspection.
+        val checking = File(directory, "checking.apk")
         try {
             val result = http.downloadFile(urls, part, release.size, release.asset.sha256, progress) {
-                verify(it, ApkSpec(release))
+                Files.move(it.toPath(), checking.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                verify(checking, ApkSpec(release))
             }
             http.ensureActive()
-            Files.move(part.toPath(), apk(release.code).toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+            Files.move(checking.toPath(), apk(release.code).toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
             return result.source
-        } finally { part.delete() }
+        } finally {
+            checking.delete()
+            part.delete()
+        }
     }
 
     fun install(activity: MainActivity, spec: ApkSpec) {

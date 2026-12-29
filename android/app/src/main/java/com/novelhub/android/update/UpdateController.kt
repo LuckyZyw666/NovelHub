@@ -15,6 +15,7 @@ internal class UpdateController(private val hub: Hub) {
     private val worker = Executors.newSingleThreadExecutor()
     private val settings = UpdateConfig(hub)
     private val app = AppVersion.read(hub)
+    @Volatile private var automatic: UpdateHttp? = null
     @Volatile private var operation: UpdateHttp? = null
     @Volatile private var manifest: UpdateManifest? = null
     @Volatile private var ready: ApkSpec? = null
@@ -26,6 +27,7 @@ internal class UpdateController(private val hub: Hub) {
     private var notified = 0L
 
     fun receive(activity: MainActivity, command: String) {
+        if (command != "update:status") automatic?.cancel()
         when (command) {
             "update:cancel" -> operation?.cancel()
             "update:install" -> ready?.let { hub.apkUpdater.install(activity, it) }
@@ -63,9 +65,9 @@ internal class UpdateController(private val hub: Hub) {
 
     private fun ignored(release: Release) = !release.required(app) && settings.ignoredVersionCode == release.code
 
-    private fun fetch(http: UpdateHttp): UpdateManifest {
+    private fun fetch(http: UpdateHttp, applyRules: Boolean = false): UpdateManifest {
         settings.lastCheckMs = System.currentTimeMillis()
-        val result = http.fetchManifest(settings.manifests())
+        val result = if (applyRules) http.fetchRulesManifest(settings.manifests()) else http.fetchManifest(settings.manifests())
         diagnostic = result.report
         settings.remember(result.source)
         manifest = result.value
@@ -84,6 +86,7 @@ internal class UpdateController(private val hub: Hub) {
             if (!settings.autoCheck || age in 0 until 12 * 60 * 60 * 1000L) return
         }
         val http = UpdateHttp()
+        if (silent) automatic = http
         operation = http
         var show = false
         message = ""
@@ -150,7 +153,7 @@ internal class UpdateController(private val hub: Hub) {
                 }
                 command == "rules:update" || command == "rules:update:force" -> {
                     start("rules")
-                    val latest = fetch(http)
+                    val latest = fetch(http, applyRules = true)
                     val rule = latest.rules
                     val force = command.endsWith(":force")
                     message = when {
@@ -174,6 +177,7 @@ internal class UpdateController(private val hub: Hub) {
                 else -> "更新失败，请检查文件和版本信息"
             }
         } finally {
+            automatic = null
             phase = ""
             operation = null
             status(show)

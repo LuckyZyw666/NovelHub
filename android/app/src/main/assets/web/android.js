@@ -182,7 +182,7 @@
           </div>
         </div>
         <details><summary>网络与镜像</summary>
-          <p class="k">仅填写可信的 HTTPS 加速前缀。镜像可以读取或修改更新清单，留空默认直连 GitHub。</p>
+          <p class="k">仅填写可信的 HTTPS 加速前缀。留空默认直连 GitHub。应用书源规则时还会直连核对官方清单。</p>
           <input class="mirrorUrl" type="url" spellcheck="false" autocomplete="off"
             aria-label="自定义镜像前缀" placeholder="https://mirror.example.com/">
           <div class="updateActions">
