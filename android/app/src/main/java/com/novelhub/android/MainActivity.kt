@@ -10,7 +10,10 @@ import com.novelhub.android.service.DownloadForegroundService
 import com.novelhub.android.storage.BookStore
 import org.json.JSONObject
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.Gravity
 import android.webkit.*
 import android.widget.TextView
@@ -79,6 +82,22 @@ class MainActivity : Activity() {
         return false
     }
 
+    private fun emitBatteryStatus() {
+        if (!::bridge.isInitialized) return
+        val ignoring = runCatching {
+            getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        }.getOrDefault(false)
+        bridge.emit(JSONObject().put("type", "battery").put("data", JSONObject().put("ignoring", ignoring)))
+    }
+
+    private fun openBatterySettings() {
+        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        runCatching { startActivity(intent) }
+            .recoverCatching { startActivity(fallback) }
+            .onFailure { Toast.makeText(this, "无法打开电池设置，请在系统设置中手动调整", Toast.LENGTH_LONG).show() }
+    }
+
     private fun receive(message: String) {
         if (message.startsWith("so:")) {
             val raw = message.removePrefix("so:")
@@ -105,6 +124,8 @@ class MainActivity : Activity() {
             }
             "tomato:download" -> monitor("tomato")
             "tomato:active" -> if (resumed) ensureMonitor("tomato")
+            "battery:status" -> emitBatteryStatus()
+            "battery:open" -> openBatterySettings()
         }
     }
 
@@ -218,6 +239,7 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         syncActiveDownloads()
+        emitBatteryStatus()
     }
 
     override fun onPause() {

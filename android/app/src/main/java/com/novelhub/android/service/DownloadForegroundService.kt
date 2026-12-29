@@ -27,11 +27,13 @@ class DownloadForegroundService : Service() {
     private val worker = Executors.newSingleThreadScheduledExecutor()
     private val exporter = Executors.newSingleThreadExecutor()
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
+    private val powerManager by lazy { getSystemService(PowerManager::class.java) }
     private lateinit var lock: PowerManager.WakeLock
     @Volatile private var lastStart = 0
     @Volatile private var tomato = false
     @Volatile private var other = false
     @Volatile private var idle = 0
+    @Volatile private var stopped = false
     private var foreground = false
     private var tomatoFailures = 0
     private var tomatoHadDone = false
@@ -40,6 +42,7 @@ class DownloadForegroundService : Service() {
     @Volatile private var exportError = false
     @Volatile private var published = 0
     private var lastNotificationKey = ""
+    @Volatile private var unchangedTicks = 0
 
     override fun onBind(intent: Intent?) = null
 
@@ -92,9 +95,41 @@ class DownloadForegroundService : Service() {
 
     private fun updateNotification(title: String, text: String, job: Progress?, ongoing: Boolean = job != null) {
         val key = "$title|$text|${job?.id}|${job?.done}|${job?.total}|${job?.indeterminate}|$ongoing"
-        if (key == lastNotificationKey) return
+        if (key == lastNotificationKey) {
+            unchangedTicks++
+            return
+        }
+        unchangedTicks = 0
         lastNotificationKey = key
         manager.notify(NOTIFICATION_ID, notification(title, text, job, ongoing))
+    }
+
+    private fun nextPollDelayMs(): Long {
+        if (exporting) return 1500L
+        if (tomatoFailures >= 5) return 2000L
+        val screenOn = runCatching { powerManager.isInteractive }.getOrDefault(true)
+        return when {
+            !screenOn && unchangedTicks >= 2 -> 3000L
+            !screenOn -> 2000L
+            unchangedTicks > 8 -> 3000L
+            unchangedTicks >= 3 -> 2000L
+            else -> 1000L
+        }
+    }
+
+    private fun scheduleNextPoll() {
+        if (stopped || worker.isShutdown) return
+        runCatching {
+            worker.schedule({
+                try {
+                    poll()
+                } catch (_: Exception) {
+                    // Keep the foreground service alive across unexpected transient errors.
+                } finally {
+                    scheduleNextPoll()
+                }
+            }, nextPollDelayMs(), TimeUnit.MILLISECONDS)
+        }
     }
 
     private fun refreshWakeLock() {
@@ -113,18 +148,12 @@ class DownloadForegroundService : Service() {
         manager.createNotificationChannel(NotificationChannel("downloads", "书籍下载", NotificationManager.IMPORTANCE_LOW))
         promoteForeground(notification("正在准备下载", ongoing = true))
         hub.downloading = true
-        lock = getSystemService(PowerManager::class.java)
+        lock = powerManager
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NovelHub:download").apply {
                 setReferenceCounted(false)
             }
         refreshWakeLock()
-        worker.scheduleWithFixedDelay({
-            try {
-                poll()
-            } catch (_: Exception) {
-                // Keep the foreground service alive across unexpected transient errors.
-            }
-        }, 1, 1, TimeUnit.SECONDS)
+        scheduleNextPoll()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -135,6 +164,7 @@ class DownloadForegroundService : Service() {
                 tomato = true
                 hub.monitoringTomato = true
                 idle = 0
+                unchangedTicks = 0
                 refreshWakeLock()
                 worker.execute {
                     tomatoFailures = 0
@@ -145,6 +175,7 @@ class DownloadForegroundService : Service() {
                 other = true
                 hub.monitoringOther = true
                 idle = 0
+                unchangedTicks = 0
                 refreshWakeLock()
             }
             "cancel" -> {
@@ -299,15 +330,18 @@ class DownloadForegroundService : Service() {
 
     private fun finish(text: String, stopId: Int) {
         if (!stopSelfResult(stopId)) return
+        stopped = true
         if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
             manager.notify(DONE_NOTIFICATION_ID, notification(text))
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        stopped = true
         stopSelf()
     }
 
     override fun onDestroy() {
+        stopped = true
         worker.shutdownNow()
         exporter.shutdown()
         if (::lock.isInitialized && lock.isHeld) lock.release()

@@ -111,7 +111,19 @@
     document.querySelectorAll('[data-tab="yaml"], [data-tab="full"]').forEach(el => el.hidden = true);
     for (const section of document.querySelectorAll('#config, [data-page="config"]')) {
       section.insertAdjacentHTML('beforeend', '<p>NovelHub · 免费开源 · <a href="https://github.com/LuckyZyw666/NovelHub/tree/android">Android 修改源码</a></p><p class="k">Tomato 2.5.3 · MIT ／ so-novel 1.12.1 · AGPL-3.0</p>');
-      section.insertAdjacentHTML('beforeend', '<p class="k">锁屏后下载中断时，可在系统设置的应用电池管理中允许 NovelHub 后台运行。</p>');
+      section.insertAdjacentHTML('beforeend', '<p class="k">锁屏后下载中断时，可在系统设置的应用电池管理中允许 NovelHub 后台运行。</p><div class="actions"><button type="button" class="sm batteryBtn">后台电池设置</button><span class="k batteryStatus"></span></div>');
     }
+    const updateBattery = ignoring => {
+      document.querySelectorAll('.batteryStatus').forEach(el => {
+        el.textContent = ignoring ? '已允许后台无限制运行' : '建议设为无限制以避免锁屏中断';
+      });
+    };
+    document.addEventListener('click', event => {
+      if (event.target.closest('.batteryBtn')) hubBridge.post('battery:open');
+    });
+    hubBridge.onMessage(message => {
+      if (message?.type === 'battery') updateBattery(!!message.data?.ignoring);
+    });
+    hubBridge.post('battery:status');
   });
 })();

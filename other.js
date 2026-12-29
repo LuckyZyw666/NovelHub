@@ -140,7 +140,9 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   $('#clearDone').onclick = () => confirmAction('清除所有已完成的任务？','clearDone');
   $('#clearHistory').onclick = () => confirmAction('清空全部下载历史？','clearHistory');
+  let historyDirty = true;
   function showHistory() {
+    historyDirty = false;
     const query = $('#historyQuery').value.toLowerCase().trim();
     const list = (current.history || []).filter(j =>
       [j.title,j.source,j.file].some(value => value?.toLowerCase().includes(query)));
@@ -227,6 +229,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     for (const s of page.querySelectorAll('[data-page]')) s.hidden = s.dataset.page !== key;
     if (key === 'library') send('library');
+    if (key === 'history' && historyDirty) showHistory();
     if (key === 'search' && hubBridge.platform === 'desktop') q.focus();
   }
   const choose = useOther => {
@@ -368,45 +371,56 @@ document.addEventListener('DOMContentLoaded', () => {
       skipFailed:$('#skipFailed').checked,seq});
   };
   let pendingCancelId = null, pendingCancelTimer = null;
-  function renderJobs(el, list, history) {
-    const emptyMarkup = `<div class="card idle-card">
-      <div class="idle-icon">${idleIcon}</div>
-      <strong>暂无其他小说的下载${history ? '历史' : '任务'}</strong>
-      <p>${history ? '完成的下载记录会自动保留在这里，方便重新预览或定位。' : '在搜索页选择书源并预览目录后，可将章节加入下载队列。'}</p>
-      <button type="button" class="sm primary" data-go-search>去搜索小说</button>
-    </div>`;
-    if (history && !list.length && current.history.length) {
-      el.innerHTML = '<p class="k">没有符合条件的记录，请更换关键词。</p>';
-      return;
+  const stateLabels = {paused:'等待恢复',running:'下载中',queued:'排队中',done:'已完成',partial:'已导出，存在缺章',failed:'失败',cancelled:'已取消'};
+  function jobSignature(j, history) {
+    return JSON.stringify([history ? 1 : 0, j.id, j.state, j.title, j.source, j.format,
+      j.start, j.end, j.time || '', j.file || '', j.error || '', j.missing || []]);
+  }
+  function updateActiveCard(card, j) {
+    const total = j.end-j.start+1;
+    const bar = card.querySelector('progress');
+    const label = card.querySelector('.jobProgress');
+    const stateEl = card.querySelector('.stateText');
+    if (bar) { bar.max = total; bar.value = j.done || 0; }
+    if (label) label.textContent = (j.done || 0) + ' / ' + total;
+    if (stateEl) {
+      if (j.failed) stateEl.textContent = j.failed + ' 章失败';
+      else if (j.done === total) stateEl.textContent = '正在合并';
+      else stateEl.textContent = stateLabels[j.state] || '';
     }
-    el.innerHTML = list.map((j,i) => {
-      const state = {paused:'等待恢复',running:'下载中',queued:'排队中',done:'已完成',partial:'已导出，存在缺章',failed:'失败',cancelled:'已取消'}[j.state];
-      const total = j.end-j.start+1;
-      const active = ['running','queued'].includes(j.state);
-      const isConfirm = pendingCancelId === j.id;
-      return `<article class="card soJob" data-id="${val(j.id)}">
-        <div class="jobHeader"><strong>${val(j.title)}</strong>${src(j.source)}
-          <span class="stateText is-${val(j.state)} ${j.state==='failed'?'error':''}">${state}</span></div>
-        <div class="k">${val(j.format.toUpperCase())} · 第 ${j.start}–${j.end} 章${j.time ? ' · ' + val(j.time) : ''}</div>
-        ${j.file ? '<p>'+val(j.file)+'</p>' : ''}
-        ${j.error ? '<p class="error">'+val(j.error)+'</p>' : ''}
-        ${j.missing?.length ? '<details class="missing"><summary>查看失败章节（'+j.missing.length+' 章）</summary><p>第 '+val(j.missing.join('、'))+' 章</p></details>' : ''}
-        ${active ? '<div class="progressRow"><progress aria-label="下载章节" value="'+j.done+'" max="'+total+'"></progress><span class="k jobProgress">'+j.done+' / '+total+'</span></div>' : ''}
-        <div class="actions">
-        ${j.state === 'paused' ? `<button class="sm" data-clear="${val(j.id)}">放弃任务</button>
-          <button class="sm primary" data-resume="${val(j.id)}">继续下载</button>` :
-          active ? `<button class="sm ${isConfirm ? 'danger-confirm' : ''}" data-cancel="${val(j.id)}">${isConfirm ? '确认取消？' : '取消任务'}</button>` :
-          '<button class="sm" data-retry="'+i+'">重新预览</button>' +
-          (j.file ? '<button class="sm primary" data-view>查看书库</button>' : '') +
-          (history ? '<button class="sm" data-delete="'+val(j.id)+'">删除历史</button>' : '<button class="sm" data-clear="'+val(j.id)+'">移除记录</button>')}
-        </div></article>`;
-    }).join('') || emptyMarkup;
-    el.onclick = e => {
+  }
+  function jobMarkup(j, i, history) {
+    const state = stateLabels[j.state];
+    const total = j.end-j.start+1;
+    const active = ['running','queued'].includes(j.state);
+    const isConfirm = pendingCancelId === j.id;
+    return `<article class="card soJob" data-id="${val(j.id)}">
+      <div class="jobHeader"><strong>${val(j.title)}</strong>${src(j.source)}
+        <span class="stateText is-${val(j.state)} ${j.state==='failed'?'error':''}">${state}</span></div>
+      <div class="k">${val(j.format.toUpperCase())} · 第 ${j.start}–${j.end} 章${j.time ? ' · ' + val(j.time) : ''}</div>
+      ${j.file ? '<p>'+val(j.file)+'</p>' : ''}
+      ${j.error ? '<p class="error">'+val(j.error)+'</p>' : ''}
+      ${j.missing?.length ? '<details class="missing"><summary>查看失败章节（'+j.missing.length+' 章）</summary><p>第 '+val(j.missing.join('、'))+' 章</p></details>' : ''}
+      ${active ? '<div class="progressRow"><progress aria-label="下载章节" value="'+(j.done||0)+'" max="'+total+'"></progress><span class="k jobProgress">'+(j.done||0)+' / '+total+'</span></div>' : ''}
+      <div class="actions">
+      ${j.state === 'paused' ? `<button class="sm" data-clear="${val(j.id)}">放弃任务</button>
+        <button class="sm primary" data-resume="${val(j.id)}">继续下载</button>` :
+        active ? `<button class="sm ${isConfirm ? 'danger-confirm' : ''}" data-cancel="${val(j.id)}">${isConfirm ? '确认取消？' : '取消任务'}</button>` :
+        '<button class="sm" data-retry="'+i+'">重新预览</button>' +
+        (j.file ? '<button class="sm primary" data-view>查看书库</button>' : '') +
+        (history ? '<button class="sm" data-delete="'+val(j.id)+'">删除历史</button>' : '<button class="sm" data-clear="'+val(j.id)+'">移除记录</button>')}
+      </div></article>`;
+  }
+  function bindJobsClick(el) {
+    if (el.dataset.bound) return;
+    el.dataset.bound = '1';
+    el.addEventListener('click', e => {
       const btn = e.target.closest('button');
       if (!btn) return;
+      const list = el._jobsList || [];
       const d = btn.dataset;
       if (d.goSearch !== undefined) { location.hash = '#search'; return; }
-      if (d.retry !== undefined) viewBook(list[d.retry].url);
+      if (d.retry !== undefined && list[d.retry]) viewBook(list[d.retry].url);
       if (d.cancel) {
         if (pendingCancelId === d.cancel) {
           clearTimeout(pendingCancelTimer);
@@ -435,7 +449,60 @@ document.addEventListener('DOMContentLoaded', () => {
         confirmAction(paused ? '放弃这项未完成的下载？' : '移除这条任务记录？',paused ? 'cancel' : 'clear',d.clear);
       }
       if (d.view !== undefined) location.hash = '#library';
-    };
+    });
+  }
+  function renderJobs(el, list, history) {
+    el._jobsList = list;
+    bindJobsClick(el);
+    if (!list.length) {
+      const mode = history && current.history.length ? 'filtered' : 'empty';
+      if (el.dataset.emptyMode === mode) return;
+      el.dataset.emptyMode = mode;
+      el.innerHTML = mode === 'filtered'
+        ? '<p class="k">没有符合条件的记录，请更换关键词。</p>'
+        : `<div class="card idle-card">
+          <div class="idle-icon">${idleIcon}</div>
+          <strong>暂无其他小说的下载${history ? '历史' : '任务'}</strong>
+          <p>${history ? '完成的下载记录会自动保留在这里，方便重新预览或定位。' : '在搜索页选择书源并预览目录后，可将章节加入下载队列。'}</p>
+          <button type="button" class="sm primary" data-go-search>去搜索小说</button>
+        </div>`;
+      return;
+    }
+    if (el.dataset.emptyMode) {
+      delete el.dataset.emptyMode;
+      el.replaceChildren();
+    }
+    const existing = new Map();
+    const openMissing = new Set();
+    for (const node of [...el.children]) {
+      if (!node.dataset?.id) { node.remove(); continue; }
+      existing.set(node.dataset.id, node);
+      if (node.querySelector('details.missing[open]')) openMissing.add(node.dataset.id);
+    }
+    const kept = new Set();
+    list.forEach((j, i) => {
+      kept.add(j.id);
+      const sig = jobSignature(j, history);
+      let card = existing.get(j.id);
+      if (!card || card.dataset.sig !== sig) {
+        const temp = document.createElement('div');
+        temp.innerHTML = jobMarkup(j, i, history);
+        const next = temp.firstElementChild;
+        next.dataset.sig = sig;
+        if (openMissing.has(j.id)) next.querySelector('details.missing')?.setAttribute('open', '');
+        if (card) card.replaceWith(next);
+        card = next;
+      } else {
+        const retryBtn = card.querySelector('button[data-retry]');
+        if (retryBtn) retryBtn.dataset.retry = String(i);
+      }
+      if (['running','queued'].includes(j.state)) updateActiveCard(card, j);
+      const at = el.children[i];
+      if (at !== card) el.insertBefore(card, at || null);
+    });
+    for (const [id, node] of existing) {
+      if (!kept.has(id)) node.remove();
+    }
   }
   hubBridge.onMessage(message => {
     const {type,data,seq:reply} = message;
@@ -501,7 +568,8 @@ document.addEventListener('DOMContentLoaded', () => {
       $('#pausedHint').textContent = '上次有 ' + paused + ' 项下载未完成。点击继续下载可复用已缓存章节。';
       $('#clearDone').disabled = !data.jobs.some(j => j.state === 'done');
       $('#clearHistory').disabled = !data.history.length;
-      showHistory();
+      historyDirty = true;
+      if (other && location.hash === '#history') showHistory();
       syncSources();
     }
     if (type === 'progress') {
@@ -509,13 +577,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!job) return;
       job.done = data.done;
       job.failed = data.failed;
-      const card = $('#otherJobs [data-id="'+data.id+'"]');
+      const card = [...$('#otherJobs').children].find(el => el.dataset?.id === data.id);
       if (!card) return;
-      const total = job.end-job.start+1;
-      card.querySelector('progress').value = job.done;
-      card.querySelector('.jobProgress').textContent = job.done+' / '+total;
-      if (job.failed) card.querySelector('.stateText').textContent = job.failed+' 章失败';
-      else if (job.done === total) card.querySelector('.stateText').textContent = '正在合并';
+      updateActiveCard(card, job);
     }
     if (type === 'library') { files = data; showFiles(); }
     if (type === 'sources') showSources(data);

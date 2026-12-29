@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package com.novelhub.engine
 
+import java.io.BufferedWriter
 import java.io.File
+import java.io.OutputStreamWriter
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -15,19 +17,24 @@ internal object Export {
     fun write(output: File, format: String, title: String, author: String, items: List<Saved>) {
         require(items.isNotEmpty()) { "没有可导出的章节" }
         if (format == "txt") {
-            output.bufferedWriter().use { writer ->
-                writer.appendLine(title).appendLine(author)
+            output.bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.write(title)
+                writer.write("\n")
+                writer.write(author)
+                writer.write("\n")
                 items.forEach {
-                    writer.appendLine().appendLine(it.chapter.title)
-                    it.file.bufferedReader().use { input -> input.copyTo(writer) }
-                    writer.appendLine()
+                    writer.write("\n")
+                    writer.write(it.chapter.title)
+                    writer.write("\n")
+                    it.file.bufferedReader(Charsets.UTF_8).use { input -> input.copyTo(writer) }
+                    writer.write("\n")
                 }
             }
             return
         }
         require(format == "epub")
         ZipOutputStream(output.outputStream().buffered()).use { zip ->
-            val mime = "application/epub+zip".toByteArray()
+            val mime = "application/epub+zip".toByteArray(Charsets.UTF_8)
             zip.putNextEntry(ZipEntry("mimetype").apply {
                 method = ZipEntry.STORED
                 size = mime.size.toLong()
@@ -35,34 +42,56 @@ internal object Export {
             })
             zip.write(mime)
             zip.closeEntry()
+            val writer = BufferedWriter(OutputStreamWriter(zip, Charsets.UTF_8))
             fun entry(name: String, text: String) {
                 zip.putNextEntry(ZipEntry(name))
-                zip.write(text.toByteArray())
+                writer.write(text)
+                writer.flush()
                 zip.closeEntry()
             }
+            val bookId = "urn:uuid:${UUID.randomUUID()}"
+            val bookTitle = xml(title)
+            val bookAuthor = xml(author.ifBlank { "佚名" })
             entry("META-INF/container.xml", """<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
                 <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
             val manifest = StringBuilder()
             val spine = StringBuilder()
             val nav = StringBuilder()
+            val ncxNav = StringBuilder()
             items.forEachIndexed { i, item ->
                 val heading = xml(item.chapter.title)
                 manifest.append("""<item id="c$i" href="c$i.xhtml" media-type="application/xhtml+xml"/>""")
                 spine.append("""<itemref idref="c$i"/>""")
                 nav.append("""<li><a href="c$i.xhtml">$heading</a></li>""")
-                val content = item.file.useLines { lines ->
-                    lines.filter { it.isNotBlank() }.joinToString("") { "<p>"+xml(it.trim())+"</p>" }
+                ncxNav.append("""<navPoint id="np$i" playOrder="${i + 1}"><navLabel><text>$heading</text></navLabel><content src="c$i.xhtml"/></navPoint>""")
+                zip.putNextEntry(ZipEntry("c$i.xhtml"))
+                writer.write("""<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="zh-CN"><head><title>$heading</title><style>body{line-height:1.7}p{margin:0 0 .8em;text-indent:2em}</style></head><body><h1>$heading</h1>""")
+                item.file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { line ->
+                        val trimmed = line.trim()
+                        if (trimmed.isNotEmpty()) {
+                            writer.write("<p>")
+                            writer.write(xml(trimmed))
+                            writer.write("</p>")
+                        }
+                    }
                 }
-                entry("c$i.xhtml", xhtml(heading, "<h1>$heading</h1>$content"))
+                writer.write("</body></html>")
+                writer.flush()
+                zip.closeEntry()
             }
             entry("nav.xhtml", xhtml("目录", """<nav epub:type="toc"><h1>目录</h1><ol>$nav</ol></nav>"""))
+            entry("toc.ncx", """<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+              <head><meta name="dtb:uid" content="$bookId"/><meta name="dtb:depth" content="1"/></head>
+              <docTitle><text>$bookTitle</text></docTitle><navMap>$ncxNav</navMap></ncx>""")
             entry("book.opf", """<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
               <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-                <dc:identifier id="uid">urn:uuid:${UUID.randomUUID()}</dc:identifier>
-                <dc:title>${xml(title)}</dc:title><dc:creator>${xml(author.ifBlank { "佚名" })}</dc:creator><dc:language>zh-CN</dc:language>
+                <dc:identifier id="uid">$bookId</dc:identifier>
+                <dc:title>$bookTitle</dc:title><dc:creator>$bookAuthor</dc:creator><dc:language>zh-CN</dc:language>
                 <meta property="dcterms:modified">${Instant.now().truncatedTo(ChronoUnit.SECONDS)}</meta>
               </metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
-              $manifest</manifest><spine>$spine</spine></package>""")
+              <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+              $manifest</manifest><spine toc="ncx">$spine</spine></package>""")
         }
     }
 

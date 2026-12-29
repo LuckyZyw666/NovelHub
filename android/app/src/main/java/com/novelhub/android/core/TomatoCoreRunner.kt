@@ -30,43 +30,54 @@ class TomatoCoreRunner(private val context: Context) : AutoCloseable {
         val home = File(context.filesDir, "core").apply { mkdirs() }
         books.mkdirs()
         if (!alive) {
-            val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-            val addr = "127.0.0.1:$port"
-            origin = "http://$addr"
             val binary = File(context.applicationInfo.nativeLibraryDir, "libtomatocore.so")
-            val child = ProcessBuilder(binary.path, "--server", "--data-dir", home.path)
-                .directory(books).redirectErrorStream(true).apply {
-                    environment().putAll(mapOf("TOMATO_WEB_ADDR" to addr, "TOMATO_WEB_PASSWORD" to secret,
-                        "CARGO" to "android-managed", "HOME" to home.path, "TMPDIR" to context.cacheDir.path))
-                }.start()
-            process = child
-            child.outputStream.close()
-            val ready = CountDownLatch(1)
-            val log = StringBuffer()
-            thread(isDaemon = true, name = "tomato-output") {
-                runCatching {
-                    child.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach {
-                            if (it.contains("listening on http://$addr/ (LOCKED)")) ready.countDown()
-                            if (log.length < 1200) log.append(it.replace(secret, "***").take(300)).append('\n')
+            var started = false
+            for (attempt in 1..3) {
+                val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+                val addr = "127.0.0.1:$port"
+                origin = "http://$addr"
+                val child = ProcessBuilder(binary.path, "--server", "--data-dir", home.path)
+                    .directory(books).redirectErrorStream(true).apply {
+                        environment().putAll(mapOf("TOMATO_WEB_ADDR" to addr, "TOMATO_WEB_PASSWORD" to secret,
+                            "CARGO" to "android-managed", "HOME" to home.path, "TMPDIR" to context.cacheDir.path))
+                    }.start()
+                process = child
+                child.outputStream.close()
+                val ready = CountDownLatch(1)
+                val log = StringBuffer()
+                thread(isDaemon = true, name = "tomato-output") {
+                    runCatching {
+                        child.inputStream.bufferedReader().useLines { lines ->
+                            lines.forEach {
+                                if (it.contains("listening on http://$addr/ (LOCKED)")) ready.countDown()
+                                if (log.length < 1200) log.append(it.replace(secret, "***").take(300)).append('\n')
+                            }
                         }
                     }
                 }
-            }
-            try {
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25)
                 while (child.isAlive && System.nanoTime() < deadline && !ready.await(100, TimeUnit.MILLISECONDS)) Unit
-                check(child.isAlive && ready.count == 0L) { "番茄核心启动失败\n$log" }
-                http.newCall(Request.Builder().url("$origin/api/status").build()).execute().use {
-                    check(it.code == 401) { "核心未开启访问保护" }
+                if (!child.isAlive && ready.count > 0L && attempt < 3) {
+                    close()
+                    Thread.sleep(100L)
+                    continue
                 }
-                val status = api("/api/status")
-                check(status.getBoolean("locked") && status.getString("version") == "2.5.3"
-                    && status.getString("bind_addr") == addr) { "核心版本或地址不匹配" }
-            } catch (e: Exception) {
-                close()
-                throw e
+                try {
+                    check(child.isAlive && ready.count == 0L) { "番茄核心启动失败\n$log" }
+                    http.newCall(Request.Builder().url("$origin/api/status").build()).execute().use {
+                        check(it.code == 401) { "核心未开启访问保护" }
+                    }
+                    val status = api("/api/status")
+                    check(status.getBoolean("locked") && status.getString("version") == "2.5.3"
+                        && status.getString("bind_addr") == addr) { "核心版本或地址不匹配" }
+                    started = true
+                    break
+                } catch (e: Exception) {
+                    close()
+                    throw e
+                }
             }
+            check(started) { "番茄核心启动失败" }
         }
         val body = JSONObject().put("password", secret).toString().toRequestBody("application/json".toMediaType())
         val login = Request.Builder().url("$origin/api/login").post(body).build()

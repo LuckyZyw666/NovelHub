@@ -23,8 +23,9 @@ class EngineTest {
             val epub = dir.resolve("large.epub")
             Export.write(epub, "epub", "长篇 & 合集", "甲", entries)
             ZipFile(epub).use { zip ->
-                assertEquals(1005, zip.size())
+                assertEquals(1006, zip.size())
                 assertNotNull(zip.getEntry("c1000.xhtml"))
+                assertNotNull(zip.getEntry("toc.ncx"))
             }
         } finally { dir.deleteRecursively() }
     }
