@@ -2,6 +2,8 @@ package com.novelhub.android
 
 import android.app.Application
 import com.novelhub.android.update.ApkUpdater
+import com.novelhub.android.update.RulesUpdater
+import com.novelhub.android.update.AppVersion
 import com.novelhub.android.bridge.AndroidBridge
 import com.novelhub.android.core.TomatoCoreRunner
 import com.novelhub.engine.OtherBooksEngine
@@ -26,8 +28,13 @@ class Hub : Application() {
     @Volatile var bridge: AndroidBridge? = null
     val otherFolder by lazy { File(filesDir, "books/其他小说") }
     @Volatile private var engineRef: OtherBooksEngine? = null
+    internal val rules by lazy {
+        RulesUpdater(filesDir, AppVersion.read(this).code) { name ->
+            assets.open("rules/$name").use { it.readBytes() }
+        }
+    }
     val engine by lazy {
-        OtherBooksEngine(assets.open("rules/main.json").bufferedReader().use { it.readText() },
+        OtherBooksEngine(rules.active.text,
             otherFolder, File(cacheDir, "chapters"), File(filesDir, "queue.json"),
             { message -> bridge?.emit(message) }).also { engineRef = it }
     }
