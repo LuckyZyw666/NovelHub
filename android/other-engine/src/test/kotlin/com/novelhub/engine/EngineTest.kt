@@ -108,6 +108,34 @@ class EngineTest {
         }
         dir.deleteRecursively()
     }
+    @Test fun reloadValidatesBeforeReplacingAndKeepsDisabledSources() {
+        val dir = Files.createTempDirectory("reload").toFile()
+        val a = """{"name":"甲","url":"https://a.example/"}"""
+        val b = """{"name":"乙","url":"http://b.example/"}"""
+        val events = mutableListOf<JSONObject>()
+        try {
+            OtherBooksEngine("[$a,$b]", dir, dir.resolve("cache"), dir.resolve("queue"), { events.add(it) }).use { engine ->
+                for (url in listOf("https://a.example/", "http://b.example/")) {
+                    engine.handle(json("action" to "toggleSource", "url" to url))
+                }
+                events.clear()
+                for (invalid in listOf("{}", "[]", "[null]", "[$a,$a]", "[$a]garbage",
+                    "[$a,{}]", "[$a]".replace("甲", " "), "[$a]".replace("https:", "file:"),
+                    "[$a]".replace("a.example", "user@a.example"))) {
+                    assertThrows(Exception::class.java) { engine.reloadRules(invalid) }
+                }
+                assertTrue(events.isEmpty())
+                engine.handle(json("action" to "sources"))
+                assertEquals(2, events.last().getJSONArray("data").length())
+                assertEquals(1, engine.reloadRules("[$a]".replace("甲", "新源")))
+                assertEquals("新源", events[1].getJSONArray("data").getJSONObject(0).getString("name"))
+                val disabled = events[2].getJSONObject("data").getJSONArray("disabled")
+                assertEquals(1, disabled.length())
+                assertEquals("https://a.example/", disabled.getString(0))
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun concurrencyOrderingAndErrors() {
         val dir = Files.createTempDirectory("novelhub-opt").toFile()
         try {
@@ -119,6 +147,8 @@ class EngineTest {
             val url = "https://test.example/book"
             val inFlight = AtomicInteger()
             val peak = AtomicInteger()
+            val started = CountDownLatch(1)
+            val switched = CountDownLatch(1)
             val hits403 = AtomicInteger()
             val hits429 = AtomicInteger()
             val events = LinkedBlockingQueue<JSONObject>()
@@ -142,6 +172,8 @@ class EngineTest {
                     else -> {
                         val now = inFlight.incrementAndGet()
                         peak.accumulateAndGet(now, Math::max)
+                        started.countDown()
+                        check(switched.await(5, TimeUnit.SECONDS))
                         try { Thread.sleep(120) } finally { inFlight.decrementAndGet() }
                         "<div id=body>正文$path</div>"
                     }
@@ -154,6 +186,9 @@ class EngineTest {
                 e.handle(json("action" to "preview", "url" to url))
                 await("preview")
                 e.handle(json("action" to "download", "url" to url, "format" to "txt", "start" to 1, "end" to 6))
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                e.reloadRules(rules.replace("test.example", "different.example"))
+                switched.countDown()
                 val done = await("state", "done")
                 assertTrue("expected concurrency > 1, got ${peak.get()}", peak.get() >= 2)
                 val txt = folder.resolve(done.getString("file")).readText()

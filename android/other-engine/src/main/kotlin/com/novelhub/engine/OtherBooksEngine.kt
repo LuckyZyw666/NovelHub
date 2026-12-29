@@ -2,6 +2,9 @@
 package com.novelhub.engine
 
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.net.URI
+import org.json.JSONTokener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,11 +23,27 @@ private fun now() = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy
 private fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
     .joinToString("") { "%02x".format(it) }
 
+internal fun validateRules(jsonText: String, http: OkHttpClient = Source.client()): List<Source> {
+    val parser = JSONTokener(jsonText)
+    val array = parser.nextValue()
+    require(array is JSONArray && array.length() > 0 && parser.nextClean() == 0.toChar()) { "书源列表无效" }
+    val urls = mutableSetOf<String>()
+    return array.objects().map { row ->
+        require(row.get("name") is String && row.getString("name").isNotBlank() && row.get("url") is String)
+        val uri = URI(row.getString("url"))
+        require(uri.scheme in setOf("http", "https") && uri.host != null && uri.rawUserInfo == null)
+        require(urls.add(uri.toString().toHttpUrl().toString())) { "书源地址重复" }
+        Source(row, http)
+    }
+}
+
 class OtherBooksEngine(
     rules: String, private val folder: File, private val cache: File, private val stateFile: File,
     private val emit: (JSONObject) -> Unit, private val http: OkHttpClient = Source.client()
 ) : AutoCloseable {
     companion object {
+        fun validateRulesText(text: String): Int = validateRules(text).size
+
         private const val CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000
         private const val TMP_TTL_MS = 60L * 60 * 1000
         private const val ACTIVE_GRACE_MS = 10L * 60 * 1000
@@ -34,7 +53,7 @@ class OtherBooksEngine(
         private val JOB_ID = Regex("^[a-fA-F0-9-]{8,64}$")
     }
 
-    private val sources = JSONArray(rules).objects().map { Source(it, http) }
+    @Volatile private var sources = validateRules(rules, http)
     private val snapshots = File(stateFile.parentFile ?: folder, "queue")
     private val pool = Executors.newFixedThreadPool(5)
     private val downloads = Executors.newSingleThreadExecutor()
@@ -184,6 +203,7 @@ class OtherBooksEngine(
                 send("notice", "本地任务记录已损坏，已重置并备份为 queue.json.bak")
             }
         }
+        disabled.retainAll(sources.map { it.url }.toSet())
         loaded = true
         runCatching { pool.submit { expireCache() } }
     }
@@ -279,7 +299,8 @@ class OtherBooksEngine(
         if (probing) return
         probing = true
         var count = 0
-        sources.forEach { source ->
+        val selected = sources
+        selected.forEach { source ->
             pool.submit {
                 val start = System.nanoTime()
                 val result = runCatching { source.probe() }
@@ -287,10 +308,26 @@ class OtherBooksEngine(
                     send("probeResult", json("url" to source.url, "ok" to result.isSuccess,
                         "status" to (result.exceptionOrNull()?.message ?: "可访问"),
                         "ms" to (System.nanoTime()-start)/1000000))
-                    if (++count == sources.size) { probing = false; send("probeDone", count) }
+                    if (++count == selected.size) { probing = false; send("probeDone", count) }
                 }
             }
         }
+    }
+
+    private fun sendSources() =
+        send("sources", JSONArray(sources.map { json("name" to it.name, "url" to it.url) }))
+
+    @Synchronized fun reloadRules(rulesText: String): Int {
+        val next = validateRules(rulesText, http)
+        load()
+        stopLookup()
+        hints.clear()
+        previews.clear()
+        sources = next
+        disabled.retainAll(next.map { it.url }.toSet())
+        sendSources()
+        publish(false)
+        return next.size
     }
 
     @Synchronized fun handle(m: JSONObject) {
@@ -301,7 +338,7 @@ class OtherBooksEngine(
             val url = m.optString("url")
             val job = jobs.find { it.getString("id") == id }
             when (m.getString("action")) {
-                "sources" -> send("sources", JSONArray(sources.map { json("name" to it.name, "url" to it.url) }))
+                "sources" -> sendSources()
                 "state" -> publish(false)
                 "search" -> search(m.getString("query").trim(), seq)
                 "preview" -> preview(url, seq)
