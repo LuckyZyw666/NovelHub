@@ -1,6 +1,7 @@
 package com.novelhub.android
 
 import android.app.Application
+import com.novelhub.android.update.ApkUpdater
 import com.novelhub.android.bridge.AndroidBridge
 import com.novelhub.android.core.TomatoCoreRunner
 import com.novelhub.engine.OtherBooksEngine
@@ -9,6 +10,13 @@ import java.io.File
 import java.util.concurrent.Executors
 
 class Hub : Application() {
+    internal lateinit var apkUpdater: ApkUpdater
+        private set
+    override fun onCreate() {
+        super.onCreate()
+        apkUpdater = ApkUpdater(this)
+    }
+
     val core by lazy { TomatoCoreRunner(this) }
     @Volatile var downloading = false
     @Volatile var monitoringTomato = false

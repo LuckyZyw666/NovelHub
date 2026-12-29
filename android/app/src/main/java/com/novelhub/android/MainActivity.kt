@@ -33,7 +33,8 @@ class MainActivity : Activity() {
 
     private lateinit var bridge: AndroidBridge
     private val prefs by lazy { getSharedPreferences("hub", MODE_PRIVATE) }
-    @Volatile private var resumed = false
+    @Volatile internal var resumed = false
+        private set
 
     private fun theme(dark: Boolean) {
         container.setBackgroundColor(Color.parseColor(if (dark) "#191d1c" else "#faf6ee"))
@@ -238,6 +239,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        hub.apkUpdater.resume(this)
         syncActiveDownloads()
         emitBatteryStatus()
     }
