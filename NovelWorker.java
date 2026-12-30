@@ -17,6 +17,7 @@ import java.security.MessageDigest;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class NovelWorker {
     private static final int SEARCH_LIMIT = 100;
@@ -24,6 +25,8 @@ public final class NovelWorker {
     private static final Set<String> formats = Set.of("txt", "epub", "pdf");
     private static final Path snapshot = Path.of("preview.json");
     private static final Duration lifetime = Duration.ofDays(7);
+    private static final long EXPIRE_INTERVAL_MS = Duration.ofHours(6).toMillis();
+    private static final AtomicLong lastExpireMs = new AtomicLong(0L);
 
     private static void emit(int seq, String type, Object data) {
         pipe.println(JSONUtil.toJsonStr(Map.of("seq",seq, "type",type, "data",data)));
@@ -83,8 +86,8 @@ public final class NovelWorker {
             HttpClientContext.set(withDiagnostics(OkHttpClientFactory.create(cfg)));
             Path cache = Path.of(args[2]);
             if ("lookup".equals(args[1])) {
-                Thread.startVirtualThread(() -> expire(cache));
-                lookup(in);
+                maybeExpire(cache);
+                lookup(in, cache);
             } else download(cfg, JSONUtil.parseObj(in.readLine()), cache);
             System.exit(0);
         } catch (Throwable ex) {
@@ -93,7 +96,15 @@ public final class NovelWorker {
         }
     }
 
-    private static void lookup(BufferedReader in) throws IOException {
+    private static void maybeExpire(Path cache) {
+        long now = System.currentTimeMillis();
+        long prev = lastExpireMs.get();
+        if (now - prev >= EXPIRE_INTERVAL_MS && lastExpireMs.compareAndSet(prev, now)) {
+            Thread.startVirtualThread(() -> expire(cache));
+        }
+    }
+
+    private static void lookup(BufferedReader in, Path cache) throws IOException {
         var client = HttpClientContext.get();
         var sources = SourceUtils.getSearchableSources();
         // Serialize access to mutable parser rules. Keep stdin responsive during network I/O.
@@ -106,6 +117,7 @@ public final class NovelWorker {
             int seq = req.getInt("seq", 0);
             String action = req.getStr("action", "");
             if (action.equals("stop") && seq != current) continue;
+            maybeExpire(cache);
             if (active != null && active.cancel(true)) client.dispatcher().cancelAll();
             if (action.equals("stop")) continue;
             current = seq;

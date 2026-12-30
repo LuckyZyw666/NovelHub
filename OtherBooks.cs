@@ -190,12 +190,26 @@ namespace TomatoDesktop
         }
 
         class SourceInfo { public string name, url; }
+        readonly object sourcesLock = new object();
+        SourceInfo[] cachedSources;
+        string cachedSourcesPath;
+        DateTime cachedSourcesTime;
         SourceInfo[] Sources()
         {
-            string rules = File.ReadAllText(Path.Combine(engine,"rules","main.json"));
-            return json.Deserialize<Dictionary<string,object>[]>(rules)
-                .Where(s => !s.ContainsKey("disabled") || !Convert.ToBoolean(s["disabled"]))
-                .Select(s => new SourceInfo { name = ReadText(s,"name"), url = ReadText(s,"url") }).ToArray();
+            string path = Path.Combine(engine,"rules","main.json");
+            DateTime mtime = File.GetLastWriteTimeUtc(path);
+            lock (sourcesLock)
+            {
+                if (cachedSources != null && cachedSourcesPath == path && cachedSourcesTime == mtime)
+                    return cachedSources;
+                string rules = File.ReadAllText(path);
+                cachedSources = json.Deserialize<Dictionary<string,object>[]>(rules)
+                    .Where(s => !s.ContainsKey("disabled") || !Convert.ToBoolean(s["disabled"]))
+                    .Select(s => new SourceInfo { name = ReadText(s,"name"), url = ReadText(s,"url") }).ToArray();
+                cachedSourcesPath = path;
+                cachedSourcesTime = mtime;
+                return cachedSources;
+            }
         }
 
         bool probing;
@@ -334,11 +348,13 @@ namespace TomatoDesktop
                         else if (job != null && job.state == "running") CancelWorker(job.id);
                         break;
                     case "clear":
-                        jobs.RemoveAll(j => j.id == r.id && j.state != "running" && j.state != "queued" && j.state != "paused");
+                        if (jobs.RemoveAll(j => j.id == r.id && j.state != "running" && j.state != "queued" && j.state != "paused") > 0)
+                            SaveOther();
                         State();
                         break;
                     case "clearDone":
-                        jobs.RemoveAll(j => j.state == "done");
+                        if (jobs.RemoveAll(j => j.state == "done") > 0)
+                            SaveOther();
                         State();
                         break;
                     case "deleteHistory": case "clearHistory":
@@ -591,6 +607,8 @@ namespace TomatoDesktop
                     WriteRequest(proc,new {action = "download",job.url,job.start,job.end,job.format,job.skipFailed});
                     proc.StandardInput.Close();
                     timeout.CancelAfter(210000);
+                    int expectedTotal = Math.Max(0, job.end - job.start + 1);
+                    bool merging = false;
                     string line, result = null, error = null;
                     try
                     {
@@ -605,9 +623,14 @@ namespace TomatoDesktop
                             if (type == "progress")
                             {
                                 var obj = (Dictionary<string,object>)data;
-                                timeout.CancelAfter(210000);
                                 job.done = Convert.ToInt32(obj["done"]);
                                 job.failed = Convert.ToInt32(obj["failed"]);
+                                if (expectedTotal > 0 && job.done >= expectedTotal)
+                                {
+                                    merging = true;
+                                    timeout.CancelAfter(900000);
+                                }
+                                else timeout.CancelAfter(210000);
                                 SendOther("progress",new {job.id,job.done,job.failed},0);
                             }
                             if (type == "diagnosis") job.error = Convert.ToString(data);
@@ -616,7 +639,10 @@ namespace TomatoDesktop
                         }
                         await Task.Run(() => proc.WaitForExit());
                         cancel.Token.ThrowIfCancellationRequested();
-                        if (timeout.IsCancellationRequested) throw new TimeoutException("书源响应超时，请更换书源或稍后重试。");
+                        if (timeout.IsCancellationRequested)
+                            throw new TimeoutException(merging
+                                ? "生成书籍文件超时，可尝试改用 TXT 或减少章节范围后重试。"
+                                : "书源响应超时，请更换书源或稍后重试。");
                         if (error != null) throw new Exception(error);
                         if (proc.ExitCode != 0 || result == null) throw new Exception("其他小说服务未能完成请求，请检查运行文件或更换书源。");
                         job.file = await Task.Run(() => Publish(work,result,job,other.folder));
