@@ -17,7 +17,7 @@ import androidx.core.content.ContextCompat
 import java.util.concurrent.TimeUnit
 
 /** All lock transitions and callbacks run on the main thread. */
-internal class DownloadLocks(private val context: Context) {
+internal class DownloadLocks(private val context: Context, private val log: (String) -> Unit = {}) {
     private val power = context.getSystemService(PowerManager::class.java)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val cpu = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NovelHub:download").apply {
@@ -61,7 +61,10 @@ internal class DownloadLocks(private val context: Context) {
     fun start() {
         runCatching {
             connectivity.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
-        }.onFailure { Log.w(TAG, "Network monitoring unavailable", it) }
+        }.onFailure {
+            Log.w(TAG, "Network monitoring unavailable", it)
+            log("网络监听不可用: ${it.message}")
+        }
         ContextCompat.registerReceiver(context, saver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED)
     }
@@ -90,12 +93,17 @@ internal class DownloadLocks(private val context: Context) {
                     setReferenceCounted(false)
                     acquire()
                 }
-            }.onFailure { Log.w(TAG, "Wi-Fi lock unavailable", it) }
+            }.onFailure {
+                Log.w(TAG, "Wi-Fi lock unavailable", it)
+                log("Wi-Fi 锁不可用: ${it.message}")
+            }
         } else if (!wanted) {
             wifiLock?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
             wifiLock = null
         }
-        Log.i(TAG, "$state active=$active wifiLockRequested=${wifiLock != null}")
+        val msg = "$state active=$active wifiLockRequested=${wifiLock != null}"
+        Log.i(TAG, msg)
+        log("锁状态 $msg")
     }
 
     fun close() {

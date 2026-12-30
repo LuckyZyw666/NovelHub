@@ -9,6 +9,7 @@ class AndroidBridge(private val web: WebView, private val origin: String, privat
     private val pendingProgress = LinkedHashMap<String, JSONObject>()
     private val lastEmitMs = HashMap<String, Long>()
     private var flushScheduled = false
+    @Volatile var foreground = true
 
     private val flushRunnable = Runnable {
         val batch = synchronized(lock) {
@@ -25,6 +26,12 @@ class AndroidBridge(private val web: WebView, private val origin: String, privat
         }
     }
 
+    fun onForeground() {
+        foreground = true
+        val hasPending = synchronized(lock) { pendingProgress.isNotEmpty() }
+        if (hasPending) web.post(flushRunnable)
+    }
+
     @JavascriptInterface fun post(message: String) {
         if (message.length <= 16384) web.post {
             if (web.url?.startsWith("$origin/") == true) receive(message)
@@ -38,6 +45,11 @@ class AndroidBridge(private val web: WebView, private val origin: String, privat
             if (id.isNotEmpty()) {
                 val delayMs: Long
                 synchronized(lock) {
+                    if (!foreground) {
+                        // Coalesce silently while backgrounded to avoid waking WebView JS.
+                        pendingProgress[id] = message
+                        return
+                    }
                     val now = System.currentTimeMillis()
                     val last = lastEmitMs[id] ?: 0L
                     val elapsed = now - last

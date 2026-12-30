@@ -416,8 +416,10 @@ document.addEventListener('DOMContentLoaded', () => {
       ${j.state === 'paused' ? `<button class="sm" data-clear="${val(j.id)}">放弃任务</button>
         <button class="sm primary" data-resume="${val(j.id)}">继续下载</button>` :
         active ? `<button class="sm ${isConfirm ? 'danger-confirm' : ''}" data-cancel="${val(j.id)}">${isConfirm ? '确认取消？' : '取消任务'}</button>` :
+        (!history && j.state === 'failed' && hubBridge.platform === 'android' ? '<button class="sm primary" data-resume="'+val(j.id)+'">继续下载</button>' : '') +
+        (j.state === 'partial' && j.missing?.length ? '<button class="sm primary" data-retry-missing="'+val(j.id)+'">补下缺章</button>' : '') +
         '<button class="sm" data-retry="'+i+'">重新预览</button>' +
-        (j.file ? '<button class="sm primary" data-view>查看书库</button>' : '') +
+        (j.file ? '<button class="sm '+(j.state === 'partial' ? '' : 'primary')+'" data-view>查看书库</button>' : '') +
         (history ? '<button class="sm" data-delete="'+val(j.id)+'">删除历史</button>' : '<button class="sm" data-clear="'+val(j.id)+'">移除记录</button>')}
       </div></article>`;
   }
@@ -430,6 +432,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const list = el._jobsList || [];
       const d = btn.dataset;
       if (d.goSearch !== undefined) { location.hash = '#search'; return; }
+      if (d.retryMissing) { send('retryMissing', {id: d.retryMissing}); return; }
       if (d.retry !== undefined && list[d.retry]) viewBook(list[d.retry].url);
       if (d.cancel) {
         if (pendingCancelId === d.cancel) {

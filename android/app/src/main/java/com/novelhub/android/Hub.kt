@@ -7,6 +7,7 @@ import com.novelhub.android.update.RulesUpdater
 import com.novelhub.android.update.AppVersion
 import com.novelhub.android.bridge.AndroidBridge
 import com.novelhub.android.core.TomatoCoreRunner
+import com.novelhub.android.storage.DownloadLog
 import com.novelhub.engine.OtherBooksEngine
 import org.json.JSONObject
 import java.io.File
@@ -26,9 +27,12 @@ class Hub : Application() {
     @Volatile var monitoringTomato = false
     @Volatile var monitoringOther = false
     @Volatile var finishing = false
+    @Volatile var appInForeground = false
+    @Volatile var diagnostics = JSONObject()
     val commands = Executors.newSingleThreadExecutor()
     @Volatile var bridge: AndroidBridge? = null
     val otherFolder by lazy { File(filesDir, "books/其他小说") }
+    internal val logs by lazy { DownloadLog(this) }
     @Volatile private var engineRef: OtherBooksEngine? = null
     internal val rules by lazy {
         RulesUpdater(filesDir, AppVersion.read(this).code) { name ->
@@ -38,7 +42,8 @@ class Hub : Application() {
     val engine by lazy {
         OtherBooksEngine(rules.active.text,
             otherFolder, File(cacheDir, "chapters"), File(filesDir, "queue.json"),
-            { message -> bridge?.emit(message) }).also { engineRef = it }
+            { message -> bridge?.emit(message) },
+            log = { id, line -> logs.jobEvent(id, line, "其他小说") }).also { engineRef = it }
     }
 
     fun hasRunningOther(): Boolean = engineRef?.running() != null

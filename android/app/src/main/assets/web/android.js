@@ -109,6 +109,9 @@
         tomato:true, query:decodeURIComponent(link.pathname.slice('/download/'.length))}));
     });
     document.querySelectorAll('[data-tab="yaml"], [data-tab="full"]').forEach(el => el.hidden = true);
+    setupSpeedControls();
+    setupDiagnostics();
+    setupLogs();
     setupUpdates();
     const guide = `<details class="batteryGuide">
       <summary>不同手机怎么设置？</summary>
@@ -157,6 +160,276 @@
     });
     hubBridge.post('battery:status');
   });
+
+  function setupSpeedControls() {
+    const configPanel = document.querySelector('#configPanelQuick');
+    if (!configPanel || configPanel.querySelector('.speedCard')) return;
+    const presets = {
+      safe: { max_workers: 4, min_wait_time: 150, max_wait_time: 350, min_connect_timeout: 2.0, request_timeout: 20, max_retries: 3 },
+      balanced: { max_workers: 6, min_wait_time: 60, max_wait_time: 180, min_connect_timeout: 1.5, request_timeout: 15, max_retries: 3 },
+      fast: { max_workers: 10, min_wait_time: 0, max_wait_time: 50, min_connect_timeout: 1.0, request_timeout: 12, max_retries: 2 }
+    };
+    const card = document.createElement('div');
+    card.className = 'card speedCard';
+    card.innerHTML = `
+      <h3>番茄下载速度策略</h3>
+      <p class="k speedNote">提高并发可加快下载；若频繁超时或失败，建议切回「稳妥」。</p>
+      <div class="speedPreset" role="group" aria-label="下载速度策略">
+        <button type="button" data-preset="safe">稳妥</button>
+        <button type="button" data-preset="balanced">均衡</button>
+        <button type="button" data-preset="fast">极速</button>
+      </div>
+      <label class="updateLine speedTextOnly">
+        <span>仅下载正文<small class="k">跳过段评、图片与转码</small></span>
+        <input type="checkbox" class="autoUpdate textOnlyToggle">
+      </label>
+      <div class="k speedMsg" role="status"></div>`;
+    configPanel.append(card);
+    const msg = card.querySelector('.speedMsg');
+    const toggle = card.querySelector('.textOnlyToggle');
+    let loadedCfg = null;
+    const markPreset = name => {
+      card.querySelectorAll('[data-preset]').forEach(btn => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.preset === name));
+      });
+    };
+    const inferPreset = cfg => {
+      const w = Number(cfg?.max_workers || 0);
+      const wait = Number(cfg?.min_wait_time ?? 999);
+      if (w >= 9 || wait === 0) return 'fast';
+      if (w >= 6 || wait <= 80) return 'balanced';
+      return 'safe';
+    };
+    const load = async () => {
+      try {
+        const res = await fetch('/api/config/full', { credentials: 'same-origin' });
+        if (!res.ok) return;
+        loadedCfg = await res.json();
+        markPreset(inferPreset(loadedCfg));
+        toggle.checked = !loadedCfg.enable_segment_comments && !loadedCfg.download_comment_images &&
+          !loadedCfg.download_comment_avatars && !loadedCfg.force_convert_images_to_jpeg &&
+          !loadedCfg.convert_heic_to_jpeg;
+      } catch {}
+    };
+    const savePatch = async (patch, label) => {
+      msg.textContent = '正在应用…';
+      try {
+        if (!loadedCfg) await load();
+        if (!loadedCfg) throw new Error('暂无法读取核心配置');
+        const next = { ...loadedCfg, ...patch };
+        const res = await fetch('/api/config/full', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(next)
+        });
+        if (!res.ok) throw new Error('保存失败 ' + res.status);
+        loadedCfg = next;
+        msg.textContent = '已应用：' + label;
+      } catch (e) {
+        msg.textContent = e.message || '应用失败';
+      }
+    };
+    card.addEventListener('click', event => {
+      const btn = event.target.closest('[data-preset]');
+      if (!btn) return;
+      const key = btn.dataset.preset;
+      markPreset(key);
+      savePatch(presets[key], btn.textContent + '策略');
+    });
+    toggle.onchange = () => {
+      const textOnly = toggle.checked;
+      savePatch(textOnly ? {
+        enable_segment_comments: false,
+        download_comment_images: false,
+        download_comment_avatars: false,
+        force_convert_images_to_jpeg: false,
+        convert_heic_to_jpeg: false
+      } : {
+        enable_segment_comments: true
+      }, textOnly ? '仅下载正文' : '允许抓取段评');
+    };
+    load();
+  }
+
+  function setupDiagnostics() {
+    const cards = [];
+    for (const section of document.querySelectorAll('#status, #otherPage [data-page="status"]')) {
+      const anchor = section.querySelector('.card');
+      if (!anchor || section.querySelector('.diagCard')) continue;
+      const card = document.createElement('div');
+      card.className = 'card diagCard';
+      card.innerHTML = `
+        <div class="updateLine diagHead">
+          <strong>后台速度与电源诊断</strong>
+          <button type="button" class="sm diagRefresh">刷新</button>
+        </div>
+        <div class="status-grid diagGrid">
+          <div class="row"><span class="k">近 60 秒速度</span><span class="diagRate">空闲</span></div>
+          <div class="row"><span class="k">屏幕 / 省电</span><span class="diagPower">—</span></div>
+          <div class="row"><span class="k">电池豁免</span><span class="diagBattery">—</span></div>
+          <div class="row"><span class="k">当前引擎</span><span class="diagEngine">空闲</span></div>
+        </div>`;
+      anchor.after(card);
+      cards.push(card);
+      card.querySelector('.diagRefresh').onclick = () => hubBridge.post('diagnostics:status');
+    }
+    const labels = { tomato: '番茄小说', other: '其他小说', export: '导出书库', idle: '空闲' };
+    hubBridge.onMessage(message => {
+      if (message?.type !== 'diagnostics' || !message.data) return;
+      const d = message.data;
+      const rate = d.active && d.ratePerMin > 0 ? d.ratePerMin + ' 章/分' : (d.waitingForCore ? '等待响应' : '空闲');
+      const power = [
+        d.screenOn === false ? '息屏' : '亮屏',
+        d.doze ? 'Doze' : '',
+        d.powerSave ? '省电模式' : ''
+      ].filter(Boolean).join(' · ') || '—';
+      const bat = d.batteryUnrestricted ? '已豁免' : '未豁免';
+      const eng = labels[d.engine] || '空闲';
+      for (const card of cards) {
+        card.querySelector('.diagRate').textContent = rate;
+        card.querySelector('.diagPower').textContent = power;
+        card.querySelector('.diagBattery').textContent = bat;
+        card.querySelector('.diagEngine').textContent = eng;
+      }
+    });
+    window.addEventListener('load', () => hubBridge.post('diagnostics:status'), { once: true });
+    window.addEventListener('hashchange', () => {
+      if (location.hash === '#status') hubBridge.post('diagnostics:status');
+    });
+  }
+
+  function setupLogs() {
+    const cards = [];
+    let currentLogName = '';
+    let clearConfirmTimer = null;
+    let clearArmed = false;
+
+    const dialog = document.createElement('dialog');
+    dialog.id = 'hubLogDialog';
+    dialog.setAttribute('aria-labelledby', 'hubLogTitle');
+    dialog.innerHTML = `
+      <div class="dialogTitle"><h3 id="hubLogTitle">下载日志</h3>
+        <button type="button" id="hubLogClose" aria-label="关闭日志">关闭</button></div>
+      <div class="k logMeta"></div>
+      <pre class="logViewer" tabindex="0"></pre>
+      <div class="updateActions">
+        <button type="button" class="primary" data-log-act="export">导出到 Download</button>
+        <button type="button" data-log-act="share">分享</button>
+        <button type="button" data-log-act="copy">复制</button>
+      </div>`;
+    document.body.append(dialog);
+    dialog.querySelector('#hubLogClose').onclick = () => dialog.close();
+    dialog.onclick = event => {
+      const act = event.target.closest('button')?.dataset.logAct;
+      if (!act || !currentLogName) return;
+      if (act === 'export') hubBridge.post('logs:export:' + currentLogName);
+      if (act === 'share') hubBridge.post('logs:share:' + currentLogName);
+      if (act === 'copy') {
+        const text = dialog.querySelector('.logViewer').textContent || '';
+        navigator.clipboard?.writeText(text).catch(() => {});
+        const btn = event.target.closest('button');
+        const old = btn.textContent;
+        btn.textContent = '已复制';
+        setTimeout(() => { if (btn.isConnected) btn.textContent = old; }, 1600);
+      }
+    };
+
+    const fmtSize = bytes => bytes >= 1024 ? (bytes / 1024).toFixed(1) + ' KB' : bytes + ' B';
+    const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+
+    for (const section of document.querySelectorAll('#status, #otherPage [data-page="status"]')) {
+      const anchor = section.querySelector('.diagCard') || section.querySelector('.card');
+      if (!anchor || section.querySelector('.logsCard')) continue;
+      const card = document.createElement('div');
+      card.className = 'card logsCard';
+      card.innerHTML = `
+        <div class="updateLine diagHead">
+          <strong>下载日志</strong>
+          <div class="logHeadActions">
+            <button type="button" class="sm logsRefresh">刷新</button>
+            <button type="button" class="sm logsClear">清空</button>
+          </div>
+        </div>
+        <p class="k logsHint">每次下载自动记录速度、重试、缺章及电源/网络锁状态，最多保留最近 30 份。</p>
+        <div class="logsList"></div>`;
+      anchor.after(card);
+      cards.push(card);
+      card.querySelector('.logsRefresh').onclick = () => hubBridge.post('logs:list');
+      card.querySelector('.logsClear').onclick = event => {
+        const btn = event.currentTarget;
+        if (clearArmed) {
+          clearTimeout(clearConfirmTimer);
+          clearArmed = false;
+          cards.forEach(c => {
+            const b = c.querySelector('.logsClear');
+            b.textContent = '清空';
+            b.classList.remove('danger-confirm');
+          });
+          hubBridge.post('logs:clear');
+        } else {
+          clearArmed = true;
+          btn.textContent = '确认清空？';
+          btn.classList.add('danger-confirm');
+          clearTimeout(clearConfirmTimer);
+          clearConfirmTimer = setTimeout(() => {
+            clearArmed = false;
+            cards.forEach(c => {
+              const b = c.querySelector('.logsClear');
+              b.textContent = '清空';
+              b.classList.remove('danger-confirm');
+            });
+          }, 3200);
+        }
+      };
+      card.addEventListener('click', event => {
+        const btn = event.target.closest('button[data-log-name]');
+        if (!btn) return;
+        const name = btn.dataset.logName;
+        const action = btn.dataset.logAction;
+        if (action === 'view') {
+          currentLogName = name;
+          hubBridge.post('logs:view:' + name);
+        } else if (action === 'export') {
+          hubBridge.post('logs:export:' + name);
+        } else if (action === 'share') {
+          hubBridge.post('logs:share:' + name);
+        }
+      });
+    }
+
+    hubBridge.onMessage(message => {
+      if (message?.type === 'logs') {
+        const items = Array.isArray(message.data) ? message.data : [];
+        const html = items.length ? items.map(item => `
+          <div class="logItem">
+            <div class="logItemHead">
+              <strong>${escapeHtml(item.label || item.name)}</strong>
+              <span class="k">${escapeHtml(fmtSize(item.bytes || 0))} · ${escapeHtml(item.time || '')}</span>
+            </div>
+            <div class="logItemFile k">${escapeHtml(item.name || '')}</div>
+            <div class="logItemActions">
+              <button type="button" class="sm primary" data-log-action="view" data-log-name="${escapeHtml(item.name)}">查看</button>
+              <button type="button" class="sm" data-log-action="export" data-log-name="${escapeHtml(item.name)}">导出</button>
+              <button type="button" class="sm" data-log-action="share" data-log-name="${escapeHtml(item.name)}">分享</button>
+            </div>
+          </div>`).join('') : '<p class="k logEmpty">暂无下载日志，开始下载后会自动生成。</p>';
+        cards.forEach(c => { c.querySelector('.logsList').innerHTML = html; });
+      }
+      if (message?.type === 'logContent' && message.data) {
+        currentLogName = message.data.name || currentLogName;
+        dialog.querySelector('#hubLogTitle').textContent = '下载日志';
+        dialog.querySelector('.logMeta').textContent = currentLogName;
+        dialog.querySelector('.logViewer').textContent = message.data.content || '';
+        if (!dialog.open) dialog.showModal();
+      }
+    });
+
+    window.addEventListener('load', () => hubBridge.post('logs:list'), { once: true });
+    window.addEventListener('hashchange', () => {
+      if (location.hash === '#status') hubBridge.post('logs:list');
+    });
+  }
 
   function setupUpdates() {
     const cards = [];

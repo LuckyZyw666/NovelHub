@@ -303,5 +303,363 @@ class EngineTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun retryMissingReusesCacheAndExportsCleanFile() {
+        val dir = Files.createTempDirectory("novelhub-retry").toFile()
+        try {
+            val c1Hits = AtomicInteger()
+            val c2Hits = AtomicInteger()
+            val failC2 = java.util.concurrent.atomic.AtomicBoolean(true)
+            val rules = """[{"name":"补下源","url":"http://test.example/",
+                "crawl":{"concurrency":2},
+                "search":{"url":"http://test.example/search?q=%s","method":"get","result":"article","bookName":"a","author":"i"},
+                "book":{},"toc":{"item":"li a"},"chapter":{"content":"#body","filterTxt":""}}]"""
+            val url = "https://test.example/book"
+            val client = Source.client().newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                when (req.url.encodedPath) {
+                    "/book" -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("<h1>补下测试</h1><li><a href='/c1'>第1章</a></li><li><a href='/c2'>第2章</a></li>".toResponseBody()).build()
+                    "/c1" -> {
+                        c1Hits.incrementAndGet()
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body("<div id=body>第一章内容</div>".toResponseBody()).build()
+                    }
+                    "/c2" -> {
+                        c2Hits.incrementAndGet()
+                        if (failC2.get()) Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                            .code(404).message("Not Found").body("".toResponseBody()).build()
+                        else Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body("<div id=body>第二章补全</div>".toResponseBody()).build()
+                    }
+                    else -> error(req.url.encodedPath)
+                }
+            }.build()
+            val events = LinkedBlockingQueue<JSONObject>()
+            val folder = dir.resolve("books")
+            OtherBooksEngine(rules, folder, dir.resolve("cache"), dir.resolve("queue.json"), { events.offer(it) }, client).use { e ->
+                e.handle(json("action" to "preview", "url" to url))
+                assertEquals("preview", events.poll(5, TimeUnit.SECONDS)?.getString("type"))
+                e.handle(json("action" to "download", "url" to url, "format" to "txt", "start" to 1, "end" to 2, "skipFailed" to true))
+                var partialJob: JSONObject? = null
+                val deadline1 = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+                while (partialJob == null && System.nanoTime() < deadline1) {
+                    val ev = events.poll(8, TimeUnit.SECONDS) ?: break
+                    if (ev.getString("type") == "state") {
+                        val j = ev.getJSONObject("data").getJSONArray("jobs")
+                        if (j.length() > 0 && j.getJSONObject(0).optString("state") == "partial") partialJob = j.getJSONObject(0)
+                    }
+                }
+                assertNotNull(partialJob)
+                assertEquals(1, c1Hits.get())
+                assertEquals(1, c2Hits.get())
+                assertEquals(1, partialJob!!.getJSONArray("missing").length())
+                assertEquals(2, partialJob.getJSONArray("missing").getInt(0))
+                failC2.set(false)
+                e.handle(json("action" to "retryMissing", "id" to partialJob.getString("id")))
+                var doneJob: JSONObject? = null
+                val deadline2 = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+                while (doneJob == null && System.nanoTime() < deadline2) {
+                    val ev = events.poll(8, TimeUnit.SECONDS) ?: break
+                    if (ev.getString("type") == "state") {
+                        val j = ev.getJSONObject("data").getJSONArray("jobs")
+                        if (j.length() >= 2 && j.getJSONObject(1).optString("state") == "done") doneJob = j.getJSONObject(1)
+                    }
+                }
+                assertNotNull(doneJob)
+                assertEquals(1, c1Hits.get())
+                assertEquals(2, c2Hits.get())
+                val file = folder.resolve(doneJob!!.getString("file"))
+                assertFalse(file.name.contains("缺章"))
+                val text = file.readText()
+                assertTrue(text.contains("第一章内容") && text.contains("第二章补全"))
+                assertTrue(e.consumeCompletedFiles().size >= 2)
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun crossDomainBooksRunInParallel() {
+        val dir = Files.createTempDirectory("novelhub-parallel").toFile()
+        try {
+            val rules = """[
+                {"name":"甲","url":"http://a.example/","crawl":{"concurrency":1},
+                 "search":{"url":"http://a.example/s?q=%s","method":"get","result":"a","bookName":"a","author":"a"},
+                 "book":{},"toc":{"item":"li a"},"chapter":{"content":"#body","filterTxt":""}},
+                {"name":"乙","url":"http://b.example/","crawl":{"concurrency":1},
+                 "search":{"url":"http://b.example/s?q=%s","method":"get","result":"a","bookName":"a","author":"a"},
+                 "book":{},"toc":{"item":"li a"},"chapter":{"content":"#body","filterTxt":""}}
+            ]"""
+            val inFlight = AtomicInteger()
+            val peak = AtomicInteger()
+            val bothStarted = CountDownLatch(2)
+            val client = Source.client().newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                val body = when (req.url.encodedPath) {
+                    "/book" -> "<h1>${req.url.host}</h1><li><a href='/c1'>第1章</a></li>"
+                    else -> {
+                        val n = inFlight.incrementAndGet()
+                        peak.accumulateAndGet(n, Math::max)
+                        bothStarted.countDown()
+                        try { assertTrue(bothStarted.await(4, TimeUnit.SECONDS)) }
+                        finally { inFlight.decrementAndGet() }
+                        "<div id=body>ok</div>"
+                    }
+                }
+                Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(body.toResponseBody()).build()
+            }.build()
+            val events = LinkedBlockingQueue<JSONObject>()
+            OtherBooksEngine(rules, dir.resolve("books"), dir.resolve("cache"), dir.resolve("q.json"), { events.offer(it) }, client).use { e ->
+                e.handle(json("action" to "preview", "url" to "https://a.example/book"))
+                assertEquals("preview", events.poll(5, TimeUnit.SECONDS)?.getString("type"))
+                e.handle(json("action" to "preview", "url" to "https://b.example/book"))
+                assertEquals("preview", events.poll(5, TimeUnit.SECONDS)?.getString("type"))
+                e.handle(json("action" to "download", "url" to "https://a.example/book", "format" to "txt", "start" to 1, "end" to 1))
+                e.handle(json("action" to "download", "url" to "https://b.example/book", "format" to "txt", "start" to 1, "end" to 1))
+                var doneCount = 0
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (doneCount < 2 && System.nanoTime() < deadline) {
+                    val ev = events.poll(10, TimeUnit.SECONDS) ?: break
+                    if (ev.getString("type") == "state") {
+                        val jobs = ev.getJSONObject("data").getJSONArray("jobs")
+                        doneCount = (0 until jobs.length()).count { jobs.getJSONObject(it).optString("state") == "done" }
+                    }
+                }
+                assertEquals(2, doneCount)
+                assertEquals(2, peak.get())
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun timeoutDropsConcurrencyAndUsesRuleRetry() {
+        val dir = Files.createTempDirectory("novelhub-timeout-aimd").toFile()
+        try {
+            val rules = """[{"name":"超时源","url":"http://timeout.example/",
+                "crawl":{"concurrency":2,"maxAttempts":3,"retryMinInterval":150,"retryMaxInterval":300},
+                "search":{"url":"http://timeout.example/s?q=%s","method":"get","result":"a","bookName":"a","author":"a"},
+                "book":{},"toc":{"item":"li a"},"chapter":{"content":"#body","filterTxt":""}}]"""
+            val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val client = Source.client().newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                when (req.url.encodedPath) {
+                    "/book" -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("<h1>超时测试</h1><li><a href='/c1'>第1章</a></li><li><a href='/c2'>第2章</a></li>".toResponseBody()).build()
+                    "/c1" -> {
+                        try { Thread.sleep(120) } catch (_: InterruptedException) { throw java.io.IOException("interrupted") }
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body("<div id=body>第一章</div>".toResponseBody()).build()
+                    }
+                    "/c2" -> throw java.net.SocketTimeoutException("read timed out")
+                    else -> error(req.url.encodedPath)
+                }
+            }.build()
+            val events = LinkedBlockingQueue<JSONObject>()
+            OtherBooksEngine(rules, dir.resolve("books"), dir.resolve("cache"), dir.resolve("q.json"),
+                { events.offer(it) }, client, { _, line -> logs.add(line) }).use { e ->
+                e.handle(json("action" to "preview", "url" to "https://timeout.example/book"))
+                assertEquals("preview", events.poll(5, TimeUnit.SECONDS)?.getString("type"))
+                e.handle(json("action" to "download", "url" to "https://timeout.example/book", "format" to "txt", "start" to 1, "end" to 2))
+                var failedJob: JSONObject? = null
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (failedJob == null && System.nanoTime() < deadline) {
+                    val ev = events.poll(10, TimeUnit.SECONDS) ?: break
+                    if (ev.getString("type") == "state") {
+                        val jobs = ev.getJSONObject("data").getJSONArray("jobs")
+                        if (jobs.length() > 0 && jobs.getJSONObject(0).optString("state") == "failed") failedJob = jobs.getJSONObject(0)
+                    }
+                }
+                assertNotNull(failedJob)
+                val joined = logs.joinToString("\n")
+                assertTrue("missing retry 1 backoff in:\n$joined", joined.contains("第 2 章重试(1/2)") && joined.contains("延迟=150ms"))
+                assertTrue("missing retry 2 backoff in:\n$joined", joined.contains("第 2 章重试(2/2)") && joined.contains("延迟=300ms"))
+                assertTrue("missing elapsed time in:\n$joined", joined.contains("耗时="))
+                assertTrue("AIMD did not drop concurrency in:\n$joined", joined.contains("并发=2->1"))
+                assertTrue("missing start retry summary in:\n$joined", joined.contains("重试=2次(150-300ms)"))
+                assertFalse("unexpected null error in:\n$joined", joined.contains("原因=null"))
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun abortSuppressesSiblingNullFailure() {
+        val dir = Files.createTempDirectory("novelhub-abort-log").toFile()
+        try {
+            val rules = """[{"name":"中止源","url":"http://abort.example/",
+                "crawl":{"concurrency":2},
+                "search":{"url":"http://abort.example/s?q=%s","method":"get","result":"a","bookName":"a","author":"a"},
+                "book":{},"toc":{"item":"li a"},"chapter":{"content":"#body","filterTxt":""}}]"""
+            val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val ch1Entered = CountDownLatch(1)
+            val ch1Exited = CountDownLatch(1)
+            val client = Source.client().newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                when (req.url.encodedPath) {
+                    "/book" -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("<h1>中止测试</h1><li><a href='/c1'>第1章</a></li><li><a href='/c2'>第2章</a></li>".toResponseBody()).build()
+                    "/c1" -> {
+                        ch1Entered.countDown()
+                        try {
+                            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                            while (!chain.call().isCanceled() && System.nanoTime() < deadline) Thread.sleep(10)
+                            throw java.io.IOException(null as String?)
+                        } catch (_: InterruptedException) {
+                            throw java.io.IOException(null as String?)
+                        } finally {
+                            ch1Exited.countDown()
+                        }
+                    }
+                    "/c2" -> {
+                        assertTrue(ch1Entered.await(3, TimeUnit.SECONDS))
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(404).message("Not Found")
+                            .body("".toResponseBody()).build()
+                    }
+                    else -> error(req.url.encodedPath)
+                }
+            }.build()
+            val events = LinkedBlockingQueue<JSONObject>()
+            OtherBooksEngine(rules, dir.resolve("books"), dir.resolve("cache"), dir.resolve("q.json"),
+                { events.offer(it) }, client, { _, line -> logs.add(line) }).use { e ->
+                e.handle(json("action" to "preview", "url" to "https://abort.example/book"))
+                assertEquals("preview", events.poll(5, TimeUnit.SECONDS)?.getString("type"))
+                e.handle(json("action" to "download", "url" to "https://abort.example/book", "format" to "txt", "start" to 1, "end" to 2))
+                var failedJob: JSONObject? = null
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (failedJob == null && System.nanoTime() < deadline) {
+                    val ev = events.poll(10, TimeUnit.SECONDS) ?: break
+                    if (ev.getString("type") == "state") {
+                        val jobs = ev.getJSONObject("data").getJSONArray("jobs")
+                        if (jobs.length() > 0 && jobs.getJSONObject(0).optString("state") == "failed") failedJob = jobs.getJSONObject(0)
+                    }
+                }
+                assertNotNull(failedJob)
+                assertTrue(ch1Exited.await(3, TimeUnit.SECONDS))
+                Thread.sleep(50)
+                val joined = logs.joinToString("\n")
+                assertTrue("missing ch2 failure in:\n$joined", joined.contains("第 2 章失败"))
+                assertFalse("sibling chapter logged failure:\n$joined", joined.contains("第 1 章失败"))
+                assertFalse("unexpected null error in:\n$joined", joined.contains("原因=null"))
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun resumeFailedJobReusesCacheAndClearsError() {
+        val dir = Files.createTempDirectory("novelhub-resume-failed").toFile()
+        try {
+            val c1Hits = AtomicInteger()
+            val c2Hits = AtomicInteger()
+            val failC2 = java.util.concurrent.atomic.AtomicBoolean(true)
+            val rules = """[{"name":"断点源","url":"http://resume.example/",
+                "crawl":{"concurrency":1},
+                "search":{"url":"http://resume.example/s?q=%s","method":"get","result":"a","bookName":"a","author":"a"},
+                "book":{},"toc":{"item":"li a"},"chapter":{"content":"#body","filterTxt":""}}]"""
+            val url = "https://resume.example/book"
+            val client = Source.client().newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                when (req.url.encodedPath) {
+                    "/book" -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("<h1>续传测试</h1><li><a href='/c1'>第1章</a></li><li><a href='/c2'>第2章</a></li>".toResponseBody()).build()
+                    "/c1" -> {
+                        c1Hits.incrementAndGet()
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body("<div id=body>第一章</div>".toResponseBody()).build()
+                    }
+                    "/c2" -> {
+                        c2Hits.incrementAndGet()
+                        if (failC2.get()) Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                            .code(404).message("Not Found").body("".toResponseBody()).build()
+                        else Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body("<div id=body>第二章</div>".toResponseBody()).build()
+                    }
+                    else -> error(req.url.encodedPath)
+                }
+            }.build()
+            val events = LinkedBlockingQueue<JSONObject>()
+            val folder = dir.resolve("books")
+            OtherBooksEngine(rules, folder, dir.resolve("cache"), dir.resolve("q.json"), { events.offer(it) }, client).use { e ->
+                e.handle(json("action" to "preview", "url" to url))
+                assertEquals("preview", events.poll(5, TimeUnit.SECONDS)?.getString("type"))
+                e.handle(json("action" to "download", "url" to url, "format" to "txt", "start" to 1, "end" to 2))
+                var failedJob: JSONObject? = null
+                val deadline1 = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+                while (failedJob == null && System.nanoTime() < deadline1) {
+                    val ev = events.poll(8, TimeUnit.SECONDS) ?: break
+                    if (ev.getString("type") == "state") {
+                        val jobs = ev.getJSONObject("data").getJSONArray("jobs")
+                        if (jobs.length() > 0 && jobs.getJSONObject(0).optString("state") == "failed") failedJob = jobs.getJSONObject(0)
+                    }
+                }
+                assertNotNull(failedJob)
+                assertEquals(1, c1Hits.get())
+                assertEquals(1, c2Hits.get())
+                failC2.set(false)
+                e.handle(json("action" to "resume", "id" to failedJob!!.getString("id")))
+                var doneJob: JSONObject? = null
+                val deadline2 = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+                while (doneJob == null && System.nanoTime() < deadline2) {
+                    val ev = events.poll(8, TimeUnit.SECONDS) ?: break
+                    if (ev.getString("type") == "state") {
+                        val jobs = ev.getJSONObject("data").getJSONArray("jobs")
+                        if (jobs.length() > 0 && jobs.getJSONObject(0).optString("state") == "done") doneJob = jobs.getJSONObject(0)
+                    }
+                }
+                assertNotNull(doneJob)
+                assertTrue(doneJob!!.optString("error").isEmpty())
+                assertEquals(1, c1Hits.get())
+                assertEquals(2, c2Hits.get())
+                val text = folder.resolve(doneJob.getString("file")).readText()
+                assertTrue(text.contains("第一章") && text.contains("第二章"))
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun paginatedChapterRetrySkipsFetchedSubPages() {
+        val dir = Files.createTempDirectory("novelhub-subpage-cache").toFile()
+        try {
+            val p1Hits = AtomicInteger()
+            val p2Hits = AtomicInteger()
+            val rules = """[{"name":"分页源","url":"http://pages.example/",
+                "crawl":{"concurrency":1,"maxAttempts":3,"retryMinInterval":100,"retryMaxInterval":200},
+                "search":{"url":"http://pages.example/s?q=%s","method":"get","result":"a","bookName":"a","author":"a"},
+                "book":{},"toc":{"item":"li a"},"chapter":{"content":"#body","nextPage":"#next","filterTxt":""}}]"""
+            val client = Source.client().newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                when (req.url.encodedPath) {
+                    "/book" -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("<h1>分页测试</h1><li><a href='/c1.html'>第1章</a></li>".toResponseBody()).build()
+                    "/c1.html" -> {
+                        p1Hits.incrementAndGet()
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body("<div id=body>第一页</div><a id=next href='/c1_2.html'>下一页</a>".toResponseBody()).build()
+                    }
+                    "/c1_2.html" -> {
+                        if (p2Hits.incrementAndGet() == 1) throw java.net.SocketTimeoutException("page 2 timeout")
+                        Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body("<div id=body>第二页</div><a id=next href='/c2.html'>下一章</a>".toResponseBody()).build()
+                    }
+                    else -> error(req.url.encodedPath)
+                }
+            }.build()
+            val events = LinkedBlockingQueue<JSONObject>()
+            val folder = dir.resolve("books")
+            OtherBooksEngine(rules, folder, dir.resolve("cache"), dir.resolve("q.json"), { events.offer(it) }, client).use { e ->
+                e.handle(json("action" to "preview", "url" to "https://pages.example/book"))
+                assertEquals("preview", events.poll(5, TimeUnit.SECONDS)?.getString("type"))
+                e.handle(json("action" to "download", "url" to "https://pages.example/book", "format" to "txt", "start" to 1, "end" to 1))
+                var doneJob: JSONObject? = null
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+                while (doneJob == null && System.nanoTime() < deadline) {
+                    val ev = events.poll(8, TimeUnit.SECONDS) ?: break
+                    if (ev.getString("type") == "state") {
+                        val jobs = ev.getJSONObject("data").getJSONArray("jobs")
+                        if (jobs.length() > 0 && jobs.getJSONObject(0).optString("state") == "done") doneJob = jobs.getJSONObject(0)
+                    }
+                }
+                assertNotNull(doneJob)
+                assertEquals(1, p1Hits.get())
+                assertEquals(2, p2Hits.get())
+                val text = folder.resolve(doneJob!!.getString("file")).readText()
+                assertTrue(text.contains("第一页") && text.contains("第二页"))
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     private fun JSONArray.objectsLast() = getJSONObject(length()-1)
 }

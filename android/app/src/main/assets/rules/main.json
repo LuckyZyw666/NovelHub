@@ -255,6 +255,11 @@
       "paragraphTag": "<br>+",
       "filterTxt": "",
       "filterTag": "p"
+    },
+    "crawl": {
+      "concurrency": 5,
+      "minInterval": 120,
+      "maxInterval": 400
     }
   },
   {
@@ -449,9 +454,9 @@
       "nextPage": "#linkNext"
     },
     "crawl": {
-      "concurrency": 4,
-      "minInterval": 600,
-      "maxInterval": 1200,
+      "concurrency": 2,
+      "minInterval": 800,
+      "maxInterval": 1600,
       "maxAttempts": 3,
       "retryMinInterval": 1500,
       "retryMaxInterval": 3000
@@ -494,7 +499,7 @@
   {
     "url": "https://www.suduguu.com/",
     "name": "速读谷",
-    "comment": "章节有访问频率限制，单线程读取。",
+    "comment": "章节分页较多，双线程适度间隔读取。",
     "search": {
       "url": "https://www.suduguu.com/i/sor.aspx?key=%s",
       "method": "get",
@@ -524,9 +529,9 @@
       "nextPage": ".prenext > span:nth-child(3) > a"
     },
     "crawl": {
-      "concurrency": 1,
-      "minInterval": 1000,
-      "maxInterval": 2000
+      "concurrency": 2,
+      "minInterval": 350,
+      "maxInterval": 900
     }
   },
   {

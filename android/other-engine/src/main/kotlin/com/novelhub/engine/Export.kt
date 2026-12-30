@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package com.novelhub.engine
 
+import java.io.BufferedOutputStream
 import java.io.BufferedWriter
 import java.io.File
 import java.io.OutputStreamWriter
@@ -8,6 +9,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.zip.CRC32
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -17,7 +19,7 @@ internal object Export {
     fun write(output: File, format: String, title: String, author: String, items: List<Saved>) {
         require(items.isNotEmpty()) { "没有可导出的章节" }
         if (format == "txt") {
-            output.bufferedWriter(Charsets.UTF_8).use { writer ->
+            BufferedWriter(OutputStreamWriter(BufferedOutputStream(output.outputStream(), 64 * 1024), Charsets.UTF_8), 64 * 1024).use { writer ->
                 writer.write(title)
                 writer.write("\n")
                 writer.write(author)
@@ -26,14 +28,15 @@ internal object Export {
                     writer.write("\n")
                     writer.write(it.chapter.title)
                     writer.write("\n")
-                    it.file.bufferedReader(Charsets.UTF_8).use { input -> input.copyTo(writer) }
+                    it.file.bufferedReader(Charsets.UTF_8, 16 * 1024).use { input -> input.copyTo(writer, 16 * 1024) }
                     writer.write("\n")
                 }
             }
             return
         }
         require(format == "epub")
-        ZipOutputStream(output.outputStream().buffered()).use { zip ->
+        ZipOutputStream(BufferedOutputStream(output.outputStream(), 64 * 1024)).use { zip ->
+            zip.setLevel(Deflater.BEST_SPEED)
             val mime = "application/epub+zip".toByteArray(Charsets.UTF_8)
             zip.putNextEntry(ZipEntry("mimetype").apply {
                 method = ZipEntry.STORED

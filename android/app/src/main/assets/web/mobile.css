@@ -684,6 +684,231 @@ body.is-android #navigation {
   box-shadow: 0 1px 3px rgba(72, 34, 34, 0.06);
 }
 
+/* Tomato Speed Preset & Diagnostics Bento Cards */
+.is-android .speedCard {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.is-android .speedCard h3 {
+  font-size: 17px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.is-android .speedNote,
+.is-android .speedMsg {
+  margin: 0;
+  font-size: 13px;
+}
+
+.is-android .speedMsg:empty {
+  display: none;
+}
+
+.is-android .speedPreset {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-tonal);
+}
+
+.is-android .speedPreset button {
+  min-height: 40px;
+  padding: 0 10px;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.is-android .speedPreset button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 700;
+  box-shadow: 0 3px 10px -3px var(--primary-ring);
+}
+
+.is-android .speedTextOnly span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.is-android .speedTextOnly small {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.is-android .diagCard {
+  display: grid;
+  gap: 12px;
+}
+
+.is-android .diagHead {
+  background: transparent;
+  padding: 0;
+  min-height: 40px;
+}
+
+.is-android .diagGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.is-android .diagGrid .row {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-tonal);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.is-android .diagGrid .row span:last-child {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.is-android #status .card:first-of-type .status-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.is-android #status .card:first-of-type .status-grid .row:nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+/* Download Log Card & Viewer Dialog */
+.is-android .logsCard {
+  display: grid;
+  gap: 10px;
+}
+
+.is-android .logsHint,
+.is-android .logEmpty {
+  margin: 0;
+  font-size: 13px;
+}
+
+.is-android .logHeadActions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.is-android .logsList {
+  display: grid;
+  gap: 10px;
+}
+
+.is-android .logItem {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-tonal);
+}
+
+.is-android .logItemHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.is-android .logItemHead strong {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+.is-android .logItemHead .k,
+.is-android .logItemFile {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.is-android .logItemFile {
+  font-family: var(--font-mono);
+}
+
+.is-android .logItemActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.is-android .logItemActions button {
+  background: var(--surface-elevated);
+  box-shadow: 0 1px 3px rgba(72, 34, 34, 0.06);
+}
+
+.is-android .logItemActions button.primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: 0 3px 10px -3px var(--primary-ring);
+}
+
+.is-android #hubLogDialog {
+  margin: auto;
+  width: min(94vw, 560px);
+  max-height: 86dvh;
+  background: var(--glass-modal);
+  -webkit-backdrop-filter: var(--glass-blur-lg);
+  backdrop-filter: var(--glass-blur-lg);
+  color: var(--text-main);
+  border: 1px solid var(--glass-border-outer);
+  border-radius: 26px;
+  box-shadow: var(--shadow-lg), var(--glass-highlight);
+}
+
+.is-android #hubLogDialog::backdrop {
+  background: var(--overlay-bg);
+  -webkit-backdrop-filter: var(--glass-blur-backdrop);
+  backdrop-filter: var(--glass-blur-backdrop);
+}
+
+.is-android #hubLogClose {
+  background: var(--surface-tonal);
+  color: var(--text-secondary);
+}
+
+.is-android .logMeta {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+
+.is-android .logViewer {
+  margin: 0;
+  padding: 12px;
+  max-height: 46vh;
+  overflow: auto;
+  border-radius: var(--radius);
+  background: var(--surface-tonal);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Update Dialog */
 .is-android #hubUpdate {
   margin: auto;

@@ -111,6 +111,59 @@ class MainActivity : Activity() {
             JSONObject().put("ignoring", ignoring).put("showHint", showHint)))
     }
 
+    private fun handleLogCommand(message: String) {
+        when {
+            message.startsWith("logs:view:") -> {
+                val name = message.removePrefix("logs:view:")
+                hub.commands.execute {
+                    val result = runCatching { hub.logs.read(name) }
+                    runOnUiThread {
+                        if (::bridge.isInitialized) {
+                            result.onSuccess { text ->
+                                bridge.emit(JSONObject().put("type", "logContent")
+                                    .put("data", JSONObject().put("name", name).put("content", text)))
+                            }.onFailure { err ->
+                                Toast.makeText(this, err.message ?: "无法读取日志", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            }
+            message.startsWith("logs:export:") -> {
+                val name = message.removePrefix("logs:export:")
+                hub.commands.execute {
+                    val result = runCatching { hub.logs.export(name) }
+                    runOnUiThread {
+                        val text = result.getOrElse { "导出失败：${it.message ?: "未知错误"}" }
+                        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+                        if (::bridge.isInitialized) bridge.emit(JSONObject().put("type", "logNotice").put("data", text))
+                    }
+                }
+            }
+            message.startsWith("logs:share:") -> {
+                val name = message.removePrefix("logs:share:")
+                runCatching { hub.logs.share(this, name) }
+                    .onFailure { Toast.makeText(this, it.message ?: "无法分享日志", Toast.LENGTH_SHORT).show() }
+            }
+        }
+    }
+
+    private fun emitDiagnostics() {
+        if (!::bridge.isInitialized) return
+        val pm = getSystemService(PowerManager::class.java)
+        val data = JSONObject(hub.diagnostics.toString())
+        if (!data.has("batteryUnrestricted")) {
+            data.put("batteryUnrestricted", runCatching { pm.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false))
+        }
+        if (!data.has("powerSave")) {
+            data.put("powerSave", runCatching { pm.isPowerSaveMode }.getOrDefault(false))
+        }
+        if (!data.has("doze")) {
+            data.put("doze", runCatching { pm.isDeviceIdleMode }.getOrDefault(false))
+        }
+        bridge.emit(JSONObject().put("type", "diagnostics").put("data", data))
+    }
+
     private fun openBatterySettings() {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
         val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -135,7 +188,7 @@ class MainActivity : Activity() {
                         body.getString("query"), action == "share")
                 }.onFailure { Toast.makeText(this, "无法打开文件，请检查文件和阅读器", Toast.LENGTH_SHORT).show() }
                 else -> {
-                    if (action == "download" || action == "resume") monitor("other")
+                    if (action == "download" || action == "resume" || action == "retryMissing") monitor("other")
                     hub.dispatch(raw)
                 }
             }
@@ -157,6 +210,22 @@ class MainActivity : Activity() {
                 emitBatteryStatus()
             }
             "battery:open" -> openBatterySettings()
+            "diagnostics:status" -> emitDiagnostics()
+            "logs:list" -> hub.commands.execute {
+                val items = hub.logs.list()
+                runOnUiThread {
+                    if (::bridge.isInitialized) bridge.emit(JSONObject().put("type", "logs").put("data", items))
+                }
+            }
+            "logs:clear" -> hub.commands.execute {
+                hub.logs.clear()
+                val items = hub.logs.list()
+                runOnUiThread {
+                    Toast.makeText(this, "已清空历史日志", Toast.LENGTH_SHORT).show()
+                    if (::bridge.isInitialized) bridge.emit(JSONObject().put("type", "logs").put("data", items))
+                }
+            }
+            else -> handleLogCommand(message)
         }
     }
 
@@ -276,6 +345,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        hub.appInForeground = true
+        if (::bridge.isInitialized) bridge.onForeground()
         if (prefs.getBoolean("downloadTimedOut", false)) {
             prefs.edit().remove("downloadTimedOut").apply()
             Toast.makeText(this, "已达到系统后台下载时限，请检查并恢复未完成的任务", Toast.LENGTH_LONG).show()
@@ -283,10 +354,13 @@ class MainActivity : Activity() {
         hub.apkUpdater.resume(this)
         syncActiveDownloads()
         emitBatteryStatus()
+        emitDiagnostics()
     }
 
     override fun onPause() {
         resumed = false
+        hub.appInForeground = false
+        if (::bridge.isInitialized) bridge.foreground = false
         syncActiveDownloads()
         super.onPause()
     }

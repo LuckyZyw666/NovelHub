@@ -39,22 +39,45 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
     else "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
     private val home = url.toHttpUrl().newBuilder().scheme("https").port(443).build()
+    val host: String get() = home.host
     private val crawl = rule.optJSONObject("crawl")
     val concurrency: Int = (crawl?.optInt("concurrency", DEFAULT_CONCURRENCY) ?: DEFAULT_CONCURRENCY)
         .coerceIn(1, MAX_CONCURRENCY)
-    private val minIntervalMs: Long = (crawl?.optLong("minInterval", 0L) ?: 0L).coerceAtLeast(0L)
+    val minIntervalMs: Long = (crawl?.optLong("minInterval", 0L) ?: 0L).coerceAtLeast(0L)
+    val maxAttempts: Int = (crawl?.optInt("maxAttempts", DEFAULT_MAX_ATTEMPTS) ?: DEFAULT_MAX_ATTEMPTS)
+        .coerceIn(1, MAX_ATTEMPTS)
+    val retryMinIntervalMs: Long = (crawl?.optLong("retryMinInterval", DEFAULT_RETRY_MIN_MS) ?: DEFAULT_RETRY_MIN_MS)
+        .coerceIn(100L, MAX_RETRY_MS)
+    val retryMaxIntervalMs: Long = (crawl?.optLong("retryMaxInterval",
+        maxOf(retryMinIntervalMs * 4L, DEFAULT_RETRY_MAX_MS)) ?: maxOf(retryMinIntervalMs * 4L, DEFAULT_RETRY_MAX_MS))
+        .coerceIn(retryMinIntervalMs, MAX_RETRY_MS)
+    @Volatile private var cooldownUntilNs = 0L
     private val paceLock = Any()
     private var lastReserved = false
     private var nextRequestAtNs = 0L
     fun owns(value: String) = runCatching { checked(value); true }.getOrDefault(false)
 
+    fun cooldown(waitMs: Long) {
+        if (waitMs <= 0L) return
+        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs)
+        synchronized(paceLock) {
+            if (until - cooldownUntilNs > 0L) cooldownUntilNs = until
+            if (until - nextRequestAtNs > 0L) {
+                lastReserved = true
+                nextRequestAtNs = until
+            }
+        }
+    }
+
     private fun pace() {
-        if (minIntervalMs <= 0L) return
         val waitNs = synchronized(paceLock) {
             val now = System.nanoTime()
-            val start = if (lastReserved && nextRequestAtNs - now > 0L) nextRequestAtNs else now
-            lastReserved = true
-            nextRequestAtNs = start + TimeUnit.MILLISECONDS.toNanos(minIntervalMs)
+            val base = if (cooldownUntilNs - now > 0L) cooldownUntilNs else now
+            val start = if (lastReserved && nextRequestAtNs - base > 0L) nextRequestAtNs else base
+            if (minIntervalMs > 0L) {
+                lastReserved = true
+                nextRequestAtNs = start + TimeUnit.MILLISECONDS.toNanos(minIntervalMs)
+            }
             start - now
         }
         if (waitNs > 0L) {
@@ -199,9 +222,9 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
             if (toc.has("baseUri")) current.setBaseUri(toc.getString("baseUri").replace("%s", id))
             // Implement the two bundled section-list transformations without executing remote scripts.
             val nodes = if (toc.has("list")) {
-                val html = current.html()
+                val styleText = current.select("style").joinToString("\n") { it.data() }
                 fun hidden(side: String) = Regex("li:nth-"+side+"child\\((\\d+)\\)\\s*\\{\\s*display\\s*:\\s*none")
-                    .findAll(html).maxOfOrNull { it.groupValues[1].toInt() } ?: 0
+                    .findAll(styleText).maxOfOrNull { it.groupValues[1].toInt() } ?: 0
                 val list = current.select("ul.section-list").maxByOrNull { it.childrenSize() } ?: error("目录为空")
                 list.children().drop(hidden("")).dropLast(hidden("last-")).mapNotNull { it.selectFirst("a") }
             } else current.select(toc.getString("item")).toList()
@@ -219,14 +242,22 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         return Book(value, title, author, intro, this, chapters.values.toList())
     }
 
-    fun chapter(chapter: Chapter, key: Any): String {
+    data class CachedPage(val text: String, val nextUrl: String?)
+
+    fun chapter(chapter: Chapter, key: Any, pageCache: MutableMap<String, CachedPage>? = null): String {
         val spec = rule.getJSONObject("chapter")
         val filter = Regex(spec.getString("filterTxt"))
         val pages = mutableListOf<String>()
-        var next = chapter.url
+        var next: String? = chapter.url
         val visited = hashSetOf<String>()
-        while (visited.add(next)) {
+        while (next != null && visited.add(next)) {
             check(visited.size <= 30) { "正文分页异常" }
+            val cached = pageCache?.get(next)
+            if (cached != null) {
+                pages.add(cached.text)
+                next = cached.nextUrl
+                continue
+            }
             pace()
             val doc = page(next, key)
             val selector = spec.getString("content")
@@ -241,32 +272,51 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
                 content.joinToString("\n") { it.wholeText() }
             }.replace(filter, "").trim()
             check(text.isNotBlank()) { "章节内容为空" }
-            pages.add(text)
-            if (!spec.has("nextPage")) break
-            val a = doc.selectFirst(spec.getString("nextPage"))
-            var href = a?.absUrl("href").orEmpty()
-            if (spec.has("nextPageInJs")) {
-                val js = doc.select("script").joinToString("\n") { it.data() }
-                val variable = Regex("key\\s*==\\s*39\\)\\s*location\\s*=\\s*(\\w+)").find(js)?.groupValues?.get(1)
-                val path = Regex("var\\s+$variable\\s*=\\s*'([^']+_\\d+\\.html)'").find(js)?.groupValues?.get(1)
-                if (path != null) href = home.resolve(path).toString()
+            var nextHref: String? = null
+            if (spec.has("nextPage")) {
+                val a = doc.selectFirst(spec.getString("nextPage"))
+                var href = a?.absUrl("href").orEmpty()
+                if (spec.has("nextPageInJs")) {
+                    var path: String? = null
+                    for (script in doc.select("script")) {
+                        val data = script.data()
+                        if (!data.contains("39")) continue
+                        val variable = Regex("key\\s*==\\s*39\\)\\s*location\\s*=\\s*(\\w+)").find(data)?.groupValues?.get(1) ?: continue
+                        path = Regex("var\\s+$variable\\s*=\\s*'([^']+_\\d+\\.html)'").find(data)?.groupValues?.get(1)
+                        if (path != null) break
+                    }
+                    if (path != null) href = home.resolve(path).toString()
+                }
+                if (owns(href) && (a?.text()?.contains("下一页") == true || Regex("_\\d+\\.html$").containsMatchIn(href))) {
+                    nextHref = href
+                }
             }
-            if (!owns(href) || (a?.text()?.contains("下一页") != true && !Regex("_\\d+\\.html$").containsMatchIn(href))) break
-            next = href
+            pages.add(text)
+            pageCache?.put(next, CachedPage(text, nextHref))
+            next = nextHref
         }
         return pages.joinToString("\n")
     }
 
     companion object {
         private const val DEFAULT_CONCURRENCY = 2
-        private const val MAX_CONCURRENCY = 4
+        private const val MAX_CONCURRENCY = 6
+        private const val DEFAULT_MAX_ATTEMPTS = 3
+        private const val MAX_ATTEMPTS = 6
+        private const val DEFAULT_RETRY_MIN_MS = 400L
+        private const val DEFAULT_RETRY_MAX_MS = 3_000L
+        private const val MAX_RETRY_MS = 15_000L
 
         fun client() = OkHttpClient.Builder()
             .followRedirects(false)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(20, TimeUnit.SECONDS)
-            .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(16, 3, TimeUnit.MINUTES))
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 8
+            })
             .build()
     }
 }

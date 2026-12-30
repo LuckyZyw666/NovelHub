@@ -14,6 +14,7 @@ import com.novelhub.android.MainActivity
 import com.novelhub.android.storage.BookStore
 import org.json.JSONObject
 import java.io.File
+import java.util.ArrayDeque
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -23,6 +24,9 @@ class DownloadForegroundService : Service() {
         private const val DONE_NOTIFICATION_ID = 101
         private const val MAX_IDLE_TICKS = 5
         private const val TIMEOUT_NOTIFICATION_ID = 102
+        private const val ROLLING_WINDOW_MS = 60_000L
+        private const val SCREEN_ON_NOTIFY_INTERVAL_MS = 1000L
+        private const val SCREEN_OFF_NOTIFY_INTERVAL_MS = 2500L
     }
 
     private val hub get() = application as Hub
@@ -31,7 +35,7 @@ class DownloadForegroundService : Service() {
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private val powerManager by lazy { getSystemService(PowerManager::class.java) }
     private val main = Handler(Looper.getMainLooper())
-    private val locks by lazy { DownloadLocks(applicationContext) }
+    private val locks by lazy { DownloadLocks(applicationContext) { hub.logs.system(it) } }
     @Volatile private var lastStart = 0
     @Volatile private var tomato = false
     @Volatile private var other = false
@@ -45,6 +49,16 @@ class DownloadForegroundService : Service() {
     @Volatile private var exportError = false
     @Volatile private var published = 0
     private var lastNotificationKey = ""
+    private var lastNotifyMs = 0L
+    private var lastNotifyId = ""
+    private var lastNotifyPct = -1
+    private var lastNotifyIndeterminate = true
+    private var metricJobId = ""
+    private var metricLastDone = 0
+    private var lastLogJobId = ""
+    private var lastLogMs = 0L
+    private var lastLogDetail = ""
+    private val metricSamples = ArrayDeque<Pair<Long, Int>>()
     @Volatile private var unchangedTicks = 0
 
     override fun onBind(intent: Intent?) = null
@@ -106,9 +120,97 @@ class DownloadForegroundService : Service() {
             unchangedTicks++
             return
         }
+        val now = System.currentTimeMillis()
+        val jobId = job?.id.orEmpty()
+        val pct = if (job != null && job.total > 0) (job.done * 100 / job.total).coerceIn(0, 100) else -1
+        val screenOn = runCatching { powerManager.isInteractive }.getOrDefault(true)
+        val minInterval = if (screenOn) SCREEN_ON_NOTIFY_INTERVAL_MS else SCREEN_OFF_NOTIFY_INTERVAL_MS
+        val sameJob = jobId.isNotEmpty() && jobId == lastNotifyId && job?.indeterminate == lastNotifyIndeterminate
+        if (sameJob && !job!!.indeterminate && pct < 100 && lastNotifyPct >= 0 &&
+            kotlin.math.abs(pct - lastNotifyPct) < 2 && (now - lastNotifyMs) < minInterval) {
+            unchangedTicks++
+            return
+        }
         unchangedTicks = 0
         lastNotificationKey = key
+        lastNotifyMs = now
+        lastNotifyId = jobId
+        lastNotifyPct = pct
+        lastNotifyIndeterminate = job?.indeterminate ?: true
         manager.notify(NOTIFICATION_ID, notification(title, text, job, ongoing))
+    }
+
+    private fun recordDiagnostics(job: Progress?, waitingForCore: Boolean) {
+        val now = System.currentTimeMillis()
+        if (job != null) {
+            if (job.id != metricJobId) {
+                metricJobId = job.id
+                metricLastDone = job.done
+                metricSamples.clear()
+            } else if (job.done > metricLastDone) {
+                metricSamples.addLast(now to (job.done - metricLastDone))
+                metricLastDone = job.done
+            }
+        } else {
+            metricJobId = ""
+            metricLastDone = 0
+            metricSamples.clear()
+        }
+        while (metricSamples.isNotEmpty() && now - metricSamples.first().first > ROLLING_WINDOW_MS) {
+            metricSamples.removeFirst()
+        }
+        val delta = metricSamples.sumOf { it.second }
+        val spanMs = if (metricSamples.size >= 2) (now - metricSamples.first().first).coerceAtLeast(10_000L) else ROLLING_WINDOW_MS
+        val ratePerMin = if (delta > 0) Math.round(delta * 60_0000.0 / spanMs) / 10.0 else 0.0
+        val screenOn = runCatching { powerManager.isInteractive }.getOrDefault(true)
+        val idleMode = runCatching { powerManager.isDeviceIdleMode }.getOrDefault(false)
+        val powerSave = runCatching { powerManager.isPowerSaveMode }.getOrDefault(false)
+        val unrestricted = runCatching { powerManager.isIgnoringBatteryOptimizations(packageName) }.getOrDefault(false)
+        val engine = when {
+            job?.id?.startsWith("t:") == true -> "tomato"
+            job != null -> "other"
+            exporting -> "export"
+            else -> "idle"
+        }
+        hub.diagnostics = JSONObject()
+            .put("active", job != null || exporting || waitingForCore)
+            .put("engine", engine)
+            .put("title", job?.title.orEmpty())
+            .put("done", job?.done ?: 0)
+            .put("total", job?.total ?: 0)
+            .put("ratePerMin", ratePerMin)
+            .put("screenOn", screenOn)
+            .put("doze", idleMode)
+            .put("powerSave", powerSave)
+            .put("batteryUnrestricted", unrestricted)
+            .put("waitingForCore", waitingForCore)
+            .put("updatedAt", now)
+        if (job != null) {
+            val engineLabel = if (job.id.startsWith("t:")) "番茄小说" else "其他小说"
+            val isNewJob = job.id != lastLogJobId
+            if (isNewJob) {
+                if (lastLogJobId.isNotEmpty()) hub.logs.endJob(lastLogJobId, "已切换或结束")
+                lastLogJobId = job.id
+                lastLogMs = 0L
+                lastLogDetail = ""
+                hub.logs.startJob(job.id, engineLabel, job.title,
+                    "屏幕=${if (screenOn) "亮" else "息"} Doze=$idleMode 省电=$powerSave 豁免=$unrestricted")
+            }
+            val stageChanged = job.detail != lastLogDetail && (job.detail.contains("保存") || job.detail.contains("合并") || job.detail.contains("排队"))
+            if (isNewJob || stageChanged || waitingForCore && (now - lastLogMs) >= 15_000L || (now - lastLogMs) >= 15_000L) {
+                lastLogMs = now
+                lastLogDetail = job.detail
+                val speedText = if (ratePerMin > 0) "${ratePerMin}章/分" else "计算中"
+                hub.logs.jobEvent(job.id,
+                    "进度 ${job.done}/${job.total} (${job.detail}) | 速度=$speedText | 屏幕=${if (screenOn) "亮" else "息"} Doze=$idleMode 省电=$powerSave 等待核心=$waitingForCore",
+                    engineLabel, job.title)
+            }
+        } else if (lastLogJobId.isNotEmpty() && !waitingForCore) {
+            hub.logs.endJob(lastLogJobId, "前台监控已结束")
+            lastLogJobId = ""
+            lastLogMs = 0L
+            lastLogDetail = ""
+        }
     }
 
     private fun nextPollDelayMs(): Long {
@@ -279,6 +381,7 @@ class DownloadForegroundService : Service() {
                 current = Progress(active.getString("id"), active.getString("title"), done, total, total == 0, detail)
             }
         }
+        recordDiagnostics(current, waitingForCore)
         syncLocks(stopId, current != null || waitingForCore)
         if (current != null) {
             idle = 0
@@ -316,7 +419,11 @@ class DownloadForegroundService : Service() {
         exporter.execute {
             try {
                 if (exportTomato) publish(hub.core.books)
-                if (exportOther) publish(hub.otherFolder)
+                if (exportOther) {
+                    val files = hub.engine.consumeCompletedFiles()
+                    if (files.isNotEmpty()) files.forEach { publishSingle(it) }
+                    else publish(hub.otherFolder)
+                }
             } finally {
                 exporting = false
                 if (!worker.isShutdown) runCatching {
@@ -328,12 +435,30 @@ class DownloadForegroundService : Service() {
         }
     }
 
+    private fun publishSingle(file: File) {
+        val t0 = System.nanoTime()
+        runCatching {
+            val result = BookStore.publishFile(this, hub.otherFolder, file)
+            published += result.exported
+            if (result.failed > 0) exportError = true
+            hub.logs.system("导出单文件 ${file.name}: 成功=${result.exported} 失败=${result.failed} 耗时=${(System.nanoTime() - t0) / 1_000_000L}ms")
+        }.onFailure {
+            exportError = true
+            hub.logs.system("导出单文件异常 ${file.name}: ${it.message}")
+        }
+    }
+
     private fun publish(folder: File) {
+        val t0 = System.nanoTime()
         runCatching {
             val result = BookStore.publishAll(this, folder)
             published += result.exported
             if (result.failed > 0) exportError = true
-        }.onFailure { exportError = true }
+            hub.logs.system("扫描导出 ${folder.name}: 成功=${result.exported} 失败=${result.failed} 耗时=${(System.nanoTime() - t0) / 1_000_000L}ms")
+        }.onFailure {
+            exportError = true
+            hub.logs.system("扫描导出异常 ${folder.name}: ${it.message}")
+        }
     }
 
     private fun finish(text: String, stopId: Int) {
@@ -345,6 +470,8 @@ class DownloadForegroundService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         stopped = true
+        hub.logs.system("前台服务触发系统时长上限 onTimeout(type=$fgsType)")
+        if (lastLogJobId.isNotEmpty()) hub.logs.endJob(lastLogJobId, "达到系统后台下载时限，已停止")
         locks.close()
         stopSelf()
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED &&
@@ -365,6 +492,7 @@ class DownloadForegroundService : Service() {
         hub.downloading = false
         hub.monitoringTomato = false
         hub.monitoringOther = false
+        recordDiagnostics(null, false)
         if (hub.bridge == null && hub.finishing) hub.commands.execute { hub.core.close() }
         super.onDestroy()
     }

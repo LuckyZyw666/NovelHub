@@ -8,14 +8,19 @@ import org.json.JSONTokener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.InterruptedIOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.*
 import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.*
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 internal fun json(vararg pairs: Pair<String, Any>) = JSONObject().apply { pairs.forEach { put(it.first, it.second) } }
 private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
@@ -39,7 +44,8 @@ internal fun validateRules(jsonText: String, http: OkHttpClient = Source.client(
 
 class OtherBooksEngine(
     rules: String, private val folder: File, private val cache: File, private val stateFile: File,
-    private val emit: (JSONObject) -> Unit, private val http: OkHttpClient = Source.client()
+    private val emit: (JSONObject) -> Unit, private val http: OkHttpClient = Source.client(),
+    private val log: (String, String) -> Unit = { _, _ -> }
 ) : AutoCloseable {
     companion object {
         fun validateRulesText(text: String): Int = validateRules(text).size
@@ -48,16 +54,25 @@ class OtherBooksEngine(
         private const val TMP_TTL_MS = 60L * 60 * 1000
         private const val ACTIVE_GRACE_MS = 10L * 60 * 1000
         private const val MAX_CACHE_BYTES = 128L * 1024 * 1024
+        private const val MAX_ACTIVE_BOOKS = 2
+        private const val AIMD_RAMP_STREAK = 12
         private val HEX_DIR = Regex("^[a-f0-9]{64}$")
         private val CACHE_FILE = Regex("^[a-f0-9]{64}\\.txt(?:\\.\\d+)?(?:\\.tmp)?$")
         private val JOB_ID = Regex("^[a-fA-F0-9-]{8,64}$")
     }
 
+    private data class ChapterAttempt(val number: Int, val attempt: Int)
+    private data class QueuedBook(val task: JSONObject, val preview: Book?, val host: String)
+
     @Volatile private var sources = validateRules(rules, http)
     private val snapshots = File(stateFile.parentFile ?: folder, "queue")
     private val pool = Executors.newFixedThreadPool(5)
-    private val downloads = Executors.newSingleThreadExecutor()
+    private val downloads = Executors.newFixedThreadPool(MAX_ACTIVE_BOOKS)
+    private val retryScheduler = Executors.newSingleThreadScheduledExecutor()
     private val downloadPools = ConcurrentHashMap<String, ExecutorService>()
+    private val completedFiles = ConcurrentLinkedQueue<File>()
+    private val queuedBooks = ArrayDeque<QueuedBook>()
+    private val activeHosts = mutableSetOf<String>()
     private val queries = mutableListOf<Future<*>>()
     private val hints = ConcurrentHashMap<String, JSONObject>()
     private val previews = ConcurrentHashMap<String, Book>()
@@ -69,6 +84,18 @@ class OtherBooksEngine(
     @Volatile private var lookup = 0
     @Volatile private var probing = false
     @Volatile private var loaded = false
+
+    fun consumeCompletedFiles(): List<File> {
+        val out = mutableListOf<File>()
+        while (true) {
+            val file = completedFiles.poll() ?: break
+            out.add(file)
+        }
+        return out
+    }
+
+    private fun hostOf(url: String): String =
+        runCatching { url.toHttpUrl().host.lowercase() }.getOrDefault(url)
 
     private fun moveAtomic(src: File, dst: File) {
         try {
@@ -232,6 +259,33 @@ class OtherBooksEngine(
         send("state", JSONObject(state.toString()))
     }
 
+    private fun enqueueBook(task: JSONObject, preview: Book?) {
+        synchronized(this) {
+            queuedBooks.addLast(QueuedBook(task, preview, hostOf(task.getString("url"))))
+            scheduleQueuedBooks()
+        }
+    }
+
+    @Synchronized private fun scheduleQueuedBooks() {
+        if (downloads.isShutdown) return
+        val deferred = ArrayDeque<QueuedBook>()
+        while (activeHosts.size < MAX_ACTIVE_BOOKS && queuedBooks.isNotEmpty()) {
+            val item = queuedBooks.removeFirst()
+            if (item.task.optString("state") != "queued") continue
+            if (item.host in activeHosts) {
+                deferred.addLast(item)
+                continue
+            }
+            activeHosts.add(item.host)
+            runCatching {
+                downloads.submit { execute(item.task, item.preview, item.host) }
+            }.onFailure {
+                activeHosts.remove(item.host)
+            }
+        }
+        while (deferred.isNotEmpty()) queuedBooks.addFirst(deferred.removeLast())
+    }
+
     private fun stopLookup() {
         lookup++
         queries.forEach { it.cancel(true) }
@@ -307,7 +361,7 @@ class OtherBooksEngine(
                 synchronized(this) {
                     send("probeResult", json("url" to source.url, "ok" to result.isSuccess,
                         "status" to (result.exceptionOrNull()?.message ?: "可访问"),
-                        "ms" to (System.nanoTime()-start)/1000000))
+                        "ms" to (System.nanoTime() - start) / 1_000_000L))
                     if (++count == selected.size) { probing = false; send("probeDone", count) }
                 }
             }
@@ -351,7 +405,7 @@ class OtherBooksEngine(
                 }
                 "format" -> { format = validFormat(m); publish() }
                 "library" -> send("library", JSONArray(folder.listFiles().orEmpty().filter {
-                    it.isFile && it.extension in listOf("txt","epub")
+                    it.isFile && it.extension in listOf("txt", "epub")
                 }.sortedByDescending { it.lastModified() }.map {
                     json("name" to it.name, "bytes" to it.length(), "time" to java.text.SimpleDateFormat(
                         "yyyy-MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date(it.lastModified())))
@@ -369,12 +423,41 @@ class OtherBooksEngine(
                     jobs.add(task)
                     publish()
                     send("queued", true, seq)
-                    downloads.submit { execute(task, book) }
+                    enqueueBook(task, book)
                 }
-                "resume" -> if (job != null && job.optString("state") == "paused") {
-                    job.put("state", "queued").put("done", 0)
+                "resume" -> if (job != null && job.optString("state") in setOf("paused", "failed")) {
+                    job.put("state", "queued").put("done", 0).put("failed", 0)
+                    job.remove("error")
+                    job.remove("missing")
                     publish()
-                    downloads.submit { execute(job, null) }
+                    enqueueBook(job, null)
+                }
+                "retryMissing" -> {
+                    val origin = job ?: history.find { it.getString("id") == id }
+                        ?: error("找不到需要补下的任务记录")
+                    val missingArr = origin.optJSONArray("missing")
+                    require(missingArr != null && missingArr.length() > 0) { "该任务没有缺失章节" }
+                    val originUrl = origin.getString("url")
+                    val taskId = UUID.randomUUID().toString()
+                    val cachedBook = loadSnapshot(origin.getString("id"), originUrl)
+                    val task = json(
+                        "id" to taskId,
+                        "url" to originUrl,
+                        "title" to origin.getString("title"),
+                        "source" to origin.getString("source"),
+                        "start" to origin.getInt("start"),
+                        "end" to origin.getInt("end"),
+                        "format" to origin.getString("format"),
+                        "skipFailed" to true,
+                        "done" to 0,
+                        "state" to "queued",
+                        "time" to now()
+                    )
+                    if (cachedBook != null) saveSnapshot(taskId, cachedBook)
+                    jobs.add(task)
+                    publish()
+                    send("queued", true, seq)
+                    enqueueBook(task, cachedBook)
                 }
                 "cancel" -> if (job != null) {
                     when (job.optString("state")) {
@@ -385,6 +468,7 @@ class OtherBooksEngine(
                         }
                         "queued", "paused" -> {
                             job.put("state", "cancelled")
+                            queuedBooks.removeIf { it.task.getString("id") == id }
                             deleteSnapshot(id)
                         }
                     }
@@ -392,13 +476,35 @@ class OtherBooksEngine(
                 }
                 "clear" -> {
                     val removed = jobs.filter { it.getString("id") == id && !active(it) }
-                    removed.forEach { deleteSnapshot(it.getString("id")) }
+                    removed.forEach {
+                        val rid = it.getString("id")
+                        if (history.none { h -> h.optString("id") == rid }) deleteSnapshot(rid)
+                    }
                     jobs.removeAll { it.getString("id") == id && !active(it) }
                     publish()
                 }
-                "clearDone" -> { jobs.removeAll { it.optString("state") == "done" }; publish() }
-                "clearHistory" -> { history.clear(); publish() }
-                "deleteHistory" -> { history.removeAll { it.getString("id") == id }; publish() }
+                "clearDone" -> {
+                    val removed = jobs.filter { it.optString("state") == "done" }
+                    removed.forEach { deleteSnapshot(it.getString("id")) }
+                    jobs.removeAll { it.optString("state") == "done" }
+                    publish()
+                }
+                "clearHistory" -> {
+                    history.forEach {
+                        val hid = it.optString("id")
+                        if (jobs.none { j -> j.optString("id") == hid }) deleteSnapshot(hid)
+                    }
+                    history.clear()
+                    publish()
+                }
+                "deleteHistory" -> {
+                    val removed = history.filter { it.getString("id") == id }
+                    removed.forEach {
+                        if (jobs.none { j -> j.optString("id") == id }) deleteSnapshot(id)
+                    }
+                    history.removeAll { it.getString("id") == id }
+                    publish()
+                }
             }
         } catch (e: Exception) { send("error", e.message ?: "操作失败", seq) }
     }
@@ -409,124 +515,230 @@ class OtherBooksEngine(
         if (id in cancelled || Thread.currentThread().isInterrupted) throw CancellationException()
     }
 
-    private fun cached(book: Book, chapter: Chapter, id: String): Saved {
+    private fun fetchChapterOnce(
+        book: Book,
+        chapter: Chapter,
+        id: String,
+        pageCache: MutableMap<String, Source.CachedPage>? = null
+    ): Saved {
         val directory = File(cache, hash(book.url)).apply { mkdirs() }
         val file = File(directory, hash(chapter.url) + ".txt")
         if (file.length() > 0) return Saved(chapter, file)
-        for (attempt in 0..2) {
-            ensureActive(id)
-            try {
-                val text = book.source.chapter(chapter, id)
-                val tmp = File(file.path + ".${Thread.currentThread().id}.tmp")
-                try {
-                    tmp.writeText(text)
-                    moveAtomic(tmp, file)
-                } finally {
-                    tmp.delete()
-                }
-                return Saved(chapter, file)
-            } catch (e: Exception) {
-                ensureActive(id)
-                if (e is SourceHttpException && e.code in 400..499 && e.code != 429) throw e
-                if (attempt == 2) throw e
-                val waitMs = if (e is SourceHttpException && e.code == 429) {
-                    e.retryAfterMs ?: (1000L shl attempt)
-                } else {
-                    400L shl attempt
-                }
-                Thread.sleep(waitMs)
-            }
+        ensureActive(id)
+        val text = book.source.chapter(chapter, id, pageCache)
+        val tmp = File(file.path + ".${Thread.currentThread().id}.tmp")
+        try {
+            tmp.writeText(text)
+            moveAtomic(tmp, file)
+        } finally {
+            tmp.delete()
         }
-        error("章节读取失败")
+        return Saved(chapter, file)
     }
 
-    private fun execute(task: JSONObject, preview: Book?) {
+    private fun isRetryable(e: Exception): Boolean =
+        !(e is SourceHttpException && e.code in 400..499 && e.code != 429)
+
+    private fun isTimeout(e: Throwable): Boolean {
+        var cause: Throwable? = e
+        while (cause != null) {
+            if (cause is InterruptedIOException) return true
+            cause = cause.cause
+        }
+        return false
+    }
+
+    private fun errorReason(e: Throwable): String =
+        e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+
+    private fun retryDelayMs(source: Source, e: Exception, attempt: Int): Long {
+        if (e is SourceHttpException && e.code == 429) {
+            return e.retryAfterMs ?: (maxOf(1000L, source.retryMinIntervalMs) shl attempt.coerceAtMost(4)).coerceAtMost(15_000L)
+        }
+        val shift = attempt.coerceAtMost(4)
+        return (source.retryMinIntervalMs shl shift).coerceIn(source.retryMinIntervalMs, source.retryMaxIntervalMs)
+    }
+
+    private fun downloadChapters(book: Book, id: String, start: Int, end: Int, skipFailed: Boolean, task: JSONObject): Pair<Map<Int, Saved>, MutableList<Int>> {
+        val total = end - start + 1
+        val maxWorkers = book.source.concurrency.coerceAtMost(total).coerceAtLeast(1)
+        val maxRetries = (book.source.maxAttempts - 1).coerceAtLeast(0)
+        val savedByNumber = ConcurrentHashMap<Int, Saved>()
+        val pageCaches = ConcurrentHashMap<Int, MutableMap<String, Source.CachedPage>>()
+        val missing = mutableListOf<Int>()
+        val chapterPool = Executors.newFixedThreadPool(maxWorkers)
+        downloadPools[id] = chapterPool
+        val pending = ArrayDeque<ChapterAttempt>()
+        for (n in start..end) pending.addLast(ChapterAttempt(n, 0))
+        val gate = Any()
+        val pendingScheduled = mutableListOf<ScheduledFuture<*>>()
+        val inFlight = AtomicInteger(0)
+        val completed = AtomicInteger(0)
+        val effectiveLimit = AtomicInteger(maxWorkers)
+        val consecutiveOk = AtomicInteger(0)
+        val finished = AtomicBoolean(false)
+        val doneLatch = CountDownLatch(1)
+        val fatalError = AtomicReference<Exception?>(null)
+
+        fun finishWith(error: Exception? = null) {
+            if (!finished.compareAndSet(false, true)) return
+            if (error != null) fatalError.compareAndSet(null, error)
+            synchronized(gate) {
+                pendingScheduled.forEach { it.cancel(false) }
+                pendingScheduled.clear()
+                pending.clear()
+            }
+            pageCaches.clear()
+            chapterPool.shutdownNow()
+            http.dispatcher.runningCalls().filter { it.request().tag() == id }.forEach { it.cancel() }
+            doneLatch.countDown()
+        }
+
+        fun reportProgress(done: Int, failedCount: Int) {
+            synchronized(this) {
+                task.put("done", done).put("failed", failedCount)
+            }
+            send("progress", json("id" to id, "done" to done, "failed" to failedCount))
+        }
+
+        lateinit var dispatchReady: () -> Unit
+        dispatchReady = {
+            if (!finished.get()) {
+                synchronized(gate) {
+                    while (!finished.get() && pending.isNotEmpty() && inFlight.get() < effectiveLimit.get()) {
+                        if (id in cancelled) {
+                            finishWith(CancellationException())
+                            break
+                        }
+                        val next = pending.removeFirst()
+                        inFlight.incrementAndGet()
+                        try {
+                            chapterPool.submit {
+                                var releasedEarly = false
+                                val chapterStartNs = System.nanoTime()
+                                try {
+                                    ensureActive(id)
+                                    val pageCache = pageCaches.computeIfAbsent(next.number) { ConcurrentHashMap() }
+                                    val saved = fetchChapterOnce(book, book.chapters[next.number - 1], id, pageCache)
+                                    pageCaches.remove(next.number)
+                                    savedByNumber[next.number] = saved
+                                    val streak = consecutiveOk.incrementAndGet()
+                                    if (streak >= AIMD_RAMP_STREAK) {
+                                        consecutiveOk.set(0)
+                                        effectiveLimit.updateAndGet { cur -> (cur + 1).coerceAtMost(maxWorkers) }
+                                    }
+                                    val done = completed.incrementAndGet()
+                                    val failedCount = synchronized(missing) { missing.size }
+                                    reportProgress(done, failedCount)
+                                    if (done >= total) finishWith()
+                                } catch (e: Exception) {
+                                    val elapsedMs = (System.nanoTime() - chapterStartNs) / 1_000_000L
+                                    if (finished.get() || e is CancellationException || e is InterruptedException || id in cancelled) {
+                                        finishWith(CancellationException())
+                                    } else if (isRetryable(e) && next.attempt < maxRetries && !finished.get()) {
+                                        // Non-blocking retry: free this worker slot immediately and re-enqueue later.
+                                        val waitMs = retryDelayMs(book.source, e, next.attempt)
+                                        consecutiveOk.set(0)
+                                        val prevLimit = effectiveLimit.get()
+                                        if (e is SourceHttpException && e.code == 429) {
+                                            book.source.cooldown(waitMs)
+                                            effectiveLimit.updateAndGet { cur -> (cur / 2).coerceAtLeast(1) }
+                                        } else if (isTimeout(e)) {
+                                            effectiveLimit.updateAndGet { cur -> (cur - 1).coerceAtLeast(1) }
+                                        }
+                                        log(id, "第 ${next.number} 章重试(${next.attempt + 1}/$maxRetries) 耗时=${elapsedMs}ms 延迟=${waitMs}ms 原因=${errorReason(e)} 并发=${prevLimit}->${effectiveLimit.get()}")
+                                        inFlight.decrementAndGet()
+                                        releasedEarly = true
+                                        try {
+                                            val f = retryScheduler.schedule({
+                                                if (!finished.get()) {
+                                                    synchronized(gate) { pending.addFirst(ChapterAttempt(next.number, next.attempt + 1)) }
+                                                    dispatchReady()
+                                                }
+                                            }, waitMs, TimeUnit.MILLISECONDS)
+                                            synchronized(gate) { pendingScheduled.add(f) }
+                                        } catch (_: RejectedExecutionException) {
+                                            finishWith(CancellationException())
+                                        }
+                                        dispatchReady()
+                                    } else if (!finished.get()) {
+                                        pageCaches.remove(next.number)
+                                        val reason = errorReason(e)
+                                        val failedCount = synchronized(missing) {
+                                            missing.add(next.number)
+                                            missing.size
+                                        }
+                                        log(id, "第 ${next.number} 章失败 耗时=${elapsedMs}ms 原因=$reason")
+                                        if (!skipFailed) {
+                                            finishWith(IllegalStateException("第 ${next.number} 章下载失败：$reason", e))
+                                        } else {
+                                            val done = completed.incrementAndGet()
+                                            reportProgress(done, failedCount)
+                                            if (done >= total) finishWith()
+                                        }
+                                    }
+                                } finally {
+                                    if (!releasedEarly) inFlight.decrementAndGet()
+                                    if (!finished.get()) dispatchReady()
+                                }
+                            }
+                        } catch (_: RejectedExecutionException) {
+                            inFlight.decrementAndGet()
+                            finishWith(CancellationException())
+                        }
+                    }
+                }
+            }
+        }
+
+        try {
+            dispatchReady()
+            doneLatch.await()
+            fatalError.get()?.let { throw it }
+            ensureActive(id)
+        } catch (e: InterruptedException) {
+            finishWith(CancellationException())
+            throw CancellationException()
+        } finally {
+            finishWith()
+            downloadPools.remove(id)
+        }
+        return savedByNumber to missing
+    }
+
+    private fun execute(task: JSONObject, preview: Book?, host: String) {
         val request = synchronized(this) {
-            if (task.optString("state") != "queued") return
+            if (task.optString("state") != "queued") {
+                activeHosts.remove(host)
+                scheduleQueuedBooks()
+                return
+            }
             task.put("state", "running")
             publish()
             JSONObject(task.toString())
         }
         val id = request.getString("id")
-        val missing = mutableListOf<Int>()
         val temp = File(folder, ".$id.part")
+        val taskStartNs = System.nanoTime()
+        var keepSnapshot = false
         try {
             val url = request.getString("url")
-            val book = preview ?: loadSnapshot(id, url) ?: book(url, id).also { saveSnapshot(id, it) }
+            val fromSnapshot = if (preview == null) loadSnapshot(id, url) else null
+            val book = preview ?: fromSnapshot ?: book(url, id).also { saveSnapshot(id, it) }
             val start = request.getInt("start")
             val end = request.getInt("end")
             val format = request.getString("format")
-            val total = end - start + 1
-            val workers = book.source.concurrency.coerceAtMost(total).coerceAtLeast(1)
-            val savedByNumber = ConcurrentHashMap<Int, Saved>()
-            if (workers == 1) {
-                for (n in start..end) {
-                    ensureActive(id)
-                    try {
-                        savedByNumber[n] = cached(book, book.chapters[n - 1], id)
-                    } catch (e: Exception) {
-                        ensureActive(id)
-                        missing.add(n)
-                        if (!request.optBoolean("skipFailed")) error("第 $n 章下载失败：" + e.message)
-                    }
-                    synchronized(this) {
-                        val done = n - start + 1
-                        task.put("done", done).put("failed", missing.size)
-                        if (done % 10 == 0 || done == total) publish(false)
-                        else send("progress", json("id" to id, "done" to done, "failed" to missing.size))
-                    }
-                }
-            } else {
-                val chapterPool = Executors.newFixedThreadPool(workers)
-                downloadPools[id] = chapterPool
-                val completion = ExecutorCompletionService<Pair<Int, Exception?>>(chapterPool)
-                val futures = mutableListOf<Future<Pair<Int, Exception?>>>()
-                try {
-                    for (n in start..end) {
-                        futures.add(completion.submit(Callable {
-                            ensureActive(id)
-                            try {
-                                savedByNumber[n] = cached(book, book.chapters[n - 1], id)
-                                n to null
-                            } catch (e: Exception) {
-                                if (e is CancellationException || e is InterruptedException || id in cancelled) throw e
-                                n to e
-                            }
-                        }))
-                    }
-                    var completed = 0
-                    while (completed < total) {
-                        ensureActive(id)
-                        val (chapterNum, failure) = try {
-                            completion.take().get()
-                        } catch (e: ExecutionException) {
-                            throw (e.cause ?: e)
-                        }
-                        completed++
-                        if (failure != null) {
-                            missing.add(chapterNum)
-                            if (!request.optBoolean("skipFailed")) {
-                                chapterPool.shutdownNow()
-                                http.dispatcher.runningCalls().filter { it.request().tag() == id }.forEach { it.cancel() }
-                                error("第 $chapterNum 章下载失败：" + failure.message)
-                            }
-                        }
-                        synchronized(this) {
-                            task.put("done", completed).put("failed", missing.size)
-                            if (completed % 10 == 0 || completed == total) publish(false)
-                            else send("progress", json("id" to id, "done" to completed, "failed" to missing.size))
-                        }
-                    }
-                } finally {
-                    futures.forEach { it.cancel(true) }
-                    chapterPool.shutdownNow()
-                    downloadPools.remove(id)
-                }
-            }
+            val skipFailed = request.optBoolean("skipFailed")
+            log(id, "开始抓取 《${book.title}》 来源=${book.source.name}($host) 范围=$start-$end 共=${end - start + 1}章 格式=$format 规则并发=${book.source.concurrency} 间隔=${book.source.minIntervalMs}ms 重试=${book.source.maxAttempts - 1}次(${book.source.retryMinIntervalMs}-${book.source.retryMaxIntervalMs}ms) 复用快照=${preview != null || fromSnapshot != null}")
+            val fetchStartNs = System.nanoTime()
+            val (savedByNumber, missing) = downloadChapters(book, id, start, end, skipFailed, task)
+            val fetchMs = (System.nanoTime() - fetchStartNs) / 1_000_000L
             missing.sort()
             val saved = (start..end).mapNotNull { savedByNumber[it] }
             val missingJson = JSONArray().apply { missing.forEach { put(it) } }
+            val exportStartNs = System.nanoTime()
             Export.write(temp, format, book.title, book.author, saved)
+            val exportMs = (System.nanoTime() - exportStartNs) / 1_000_000L
             synchronized(this) {
                 ensureActive(id)
                 val base = book.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").take(60) +
@@ -535,26 +747,44 @@ class OtherBooksEngine(
                 var index = 1
                 while (out.exists()) out = File(folder, "$base (${index++}).$format")
                 Files.move(temp.toPath(), out.toPath())
+                completedFiles.add(out)
+                keepSnapshot = missing.isNotEmpty()
                 task.put("file", out.name).put("missing", missingJson).put("time", now())
                     .put("state", if (missing.isEmpty()) "done" else "partial")
                 history.add(0, JSONObject(task.toString()))
                 if (history.size > 200) history.removeAt(history.lastIndex)
+                val totalMs = (System.nanoTime() - taskStartNs) / 1_000_000L
+                val chCount = saved.size
+                val avgRate = if (fetchMs > 0) String.format(java.util.Locale.ROOT, "%.1f", chCount * 60_000.0 / fetchMs) else "0.0"
+                log(id, "导出完成 文件=${out.name} 大小=${out.length()}B 成功=$chCount 缺章=${missing.size} 抓取=${fetchMs}ms(${avgRate}章/分) 打包=${exportMs}ms 总耗时=${totalMs}ms 状态=${task.optString("state")}")
             }
         } catch (e: Exception) {
             synchronized(this) {
-                if (e is CancellationException || e is InterruptedException || id in cancelled) task.put("state", "cancelled")
-                else task.put("state", "failed").put("error", e.message ?: "下载失败")
+                if (e is CancellationException || e is InterruptedException || id in cancelled) {
+                    task.put("state", "cancelled")
+                    log(id, "任务已取消")
+                } else {
+                    val reason = errorReason(e)
+                    task.put("state", "failed").put("error", reason)
+                    log(id, "任务失败 原因=$reason")
+                    keepSnapshot = true
+                }
             }
         } finally {
             temp.delete()
             cancelled.remove(id)
-            deleteSnapshot(id)
-            publish()
+            if (!keepSnapshot) deleteSnapshot(id)
+            synchronized(this) {
+                activeHosts.remove(host)
+                scheduleQueuedBooks()
+                publish()
+            }
         }
     }
 
     override fun close() {
         pool.shutdownNow()
+        retryScheduler.shutdownNow()
         downloadPools.values.forEach { it.shutdownNow() }
         downloadPools.clear()
         downloads.shutdownNow()
