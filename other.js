@@ -58,9 +58,19 @@ document.addEventListener('DOMContentLoaded', () => {
         <span id="historyCount" class="k" role="status"></span></div><div id="otherHistory"></div></section>
     <section data-page="status">
       <h2>运行状态</h2>
-      <div class="card"><div class="row"><span class="k">下载核心</span>
-        <a href="https://github.com/freeok/so-novel" target="_blank" rel="noopener" class="link-primary">so-novel v1.12.1</a>
-      </div><div class="row"><span class="k">保存目录</span><span class="otherPath"></span></div>
+      <div class="card">
+        <div class="status-hero-banner">
+          <div class="status-hero-main">
+            <span class="status-pill">引擎就绪</span>
+            <div class="status-hero-title"><a href="https://github.com/freeok/so-novel" target="_blank" rel="noopener">so-novel v1.12.1</a></div>
+            <div class="status-tags"><span class="status-tag">AGPL-3.0</span><span class="status-tag jade">多书源聚合</span></div>
+          </div>
+          <div class="hero-seal" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12h3.4l2.3-5.8 4.4 11.6 2.5-5.8h4.4"/></svg></div>
+        </div>
+        <div class="status-grid">
+          <div class="row"><span class="k">内核版本</span><span class="status-val">v1.12.1</span></div>
+          <div class="row"><span class="k">保存目录</span><span class="otherPath"></span></div>
+        </div>
       </div>
       <div class="resultHead"><strong>搜索书源</strong><span id="sourceTotal" class="k"></span>
         <button id="probeSources" class="primary">一键测活</button></div>

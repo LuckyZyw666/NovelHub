@@ -159,10 +159,11 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!root.dataset.theme) {
     root.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }
-  $('.brand').innerHTML = `<svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
-    <path fill="#285ab4" d="M5 10.5c5.8 0 11 2.2 14.2 6.2V34c-3.2-3.4-8.4-5-14.2-5a2 2 0 0 1-2-2V12.5a2 2 0 0 1 2-2Z"/>
-    <path fill="#4a84e8" d="M35 10.5c-5.8 0-11 2.2-14.2 6.2V34c3.2-3.4 8.4-5 14.2-5a2 2 0 0 0 2-2V12.5a2 2 0 0 0-2-2Z"/>
-    <path fill="#8cbcf8" d="M9.5 4.8c4.3.7 8 2.9 10.5 6.4 2.5-3.5 6.2-5.7 10.5-6.4v4.4c-4.2.9-7.8 3.2-10.5 6.8-2.7-3.6-6.3-5.9-10.5-6.8Z"/></svg>
+  const brandMark = `<svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
+    <path d="M5 10.5c5.8 0 11 2.2 14.2 6.2V34c-3.2-3.4-8.4-5-14.2-5a2 2 0 0 1-2-2V12.5a2 2 0 0 1 2-2Z"/>
+    <path d="M35 10.5c-5.8 0-11 2.2-14.2 6.2V34c3.2-3.4 8.4-5 14.2-5a2 2 0 0 0 2-2V12.5a2 2 0 0 0-2-2Z"/>
+    <path d="M9.5 4.8c4.3.7 8 2.9 10.5 6.4 2.5-3.5 6.2-5.7 10.5-6.4v4.4c-4.2.9-7.8 3.2-10.5 6.8-2.7-3.6-6.3-5.9-10.5-6.8Z"/></svg>`;
+  $('.brand').innerHTML = `${brandMark}
     <h1 class="brand-meta"><span class="brand-title" translate="no">NovelHub</span><span class="brand-sub">小说下载器</span></h1>`;
   const skip = document.createElement('a');
   skip.href = '#main';
@@ -387,6 +388,24 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   focusSearch();
   if (!android) $('#status .card').append(button('openLogs','配置与日志','logs'));
+  // Upgrade the Tomato status card with a FlClash-style bento header and tiled metrics.
+  const statusCard = $('#status .card');
+  if (statusCard && !statusCard.querySelector('.status-hero-banner')) {
+    const hero = document.createElement('div');
+    hero.className = 'status-hero-banner';
+    hero.innerHTML = `<div class="status-hero-main">
+      <span class="status-pill">核心就绪</span>
+      <div class="status-hero-title">番茄小说引擎</div>
+      <div class="status-tags"><span class="status-tag">MIT</span><span class="status-tag jade">本地运行</span></div>
+    </div>
+    <div class="hero-seal" aria-hidden="true">${iconSvg(navIcons.status, 24)}</div>`;
+    const grid = document.createElement('div');
+    grid.className = 'status-grid';
+    for (const row of [...statusCard.querySelectorAll(':scope > .row:not(.mt-16)')]) {
+      grid.append(row);
+    }
+    statusCard.prepend(hero, grid);
+  }
   $('#themeToggle').addEventListener('click', () => setTimeout(() => send('theme:' + document.documentElement.dataset.theme), 0));
   new MutationObserver(() => {
     for (const field of document.querySelectorAll('#configFullBody [data-key]:not([name])')) {

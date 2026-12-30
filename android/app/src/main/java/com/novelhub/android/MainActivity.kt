@@ -37,7 +37,7 @@ class MainActivity : Activity() {
         private set
 
     private fun theme(dark: Boolean) {
-        container.setBackgroundColor(Color.parseColor(if (dark) "#191d1c" else "#faf6ee"))
+        container.setBackgroundColor(Color.parseColor(if (dark) "#171212" else "#f1eceb"))
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark

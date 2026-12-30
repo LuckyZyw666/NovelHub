@@ -81,7 +81,7 @@ namespace TomatoDesktop
                             Math.Min((int)(770 * scale), area.Height - 48));
             web.ZoomFactor = scale / dpi;
             bool isDark = File.Exists(themePath) && File.ReadAllText(themePath).Trim() == "dark";
-            BackColor = isDark ? Color.FromArgb(18, 25, 38) : Color.FromArgb(247, 249, 252);
+            BackColor = isDark ? Color.FromArgb(23, 18, 18) : Color.FromArgb(241, 236, 235);
             loading.ForeColor = isDark ? Color.FromArgb(235, 241, 252) : Color.FromArgb(26, 40, 65);
             loading.Font = new Font("Microsoft YaHei UI", 12);
             Controls.Add(web);

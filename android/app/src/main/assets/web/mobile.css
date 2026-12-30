@@ -1,132 +1,715 @@
-/* Android only. Paper, ink, persimmon and bamboo. */
+/* Android only. FlClash-inspired Material You warm blush-neutral bento UI. */
 body.is-android {
-  --bg:#faf6ee; --surface:#fffdf8; --surface-elevated:#fffdf8; --bg-subtle:#efe9dc;
-  --text-main:#2a2822; --text-secondary:#534f46; --text-muted:#70695e;
-  --primary:#ae3a23; --primary-active:#872b19; --primary-hover:#96331c;
-  --primary-light:#fae5d9; --primary-ring:#b5442938; --on-primary:white;
-  --border:#e1d8c9; --border-light:#ebe3d6; --input-bg:#fffefa;
-  --btn-default-bg:#f2ede2; --btn-default-hover:#eee4d6; --code-bg:#f4efe6;
-  --bamboo:#216858; --font-sans:system-ui,sans-serif; --font-display:var(--font-sans);
-  --wash:linear-gradient(90deg,#fff6e8ef,transparent 85%);
-  background:var(--bg); color:var(--text-main); display:block; min-width:0;
-  padding:env(safe-area-inset-top) 0 calc(78px + env(safe-area-inset-bottom));
-  -webkit-text-size-adjust:100%; overflow-wrap:anywhere;
+  display: block;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--text-main);
+  padding: env(safe-area-inset-top) 0 calc(98px + env(safe-area-inset-bottom));
+  -webkit-text-size-adjust: 100%;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
 }
-[data-theme="dark"] body.is-android {
-  --bg:#191d1c; --bg-subtle:#252d2a; --surface:#202624; --surface-elevated:#303834;
-  --text-main:#f7efdf; --text-secondary:#e0d8ca; --text-muted:#b6b5a9;
-  --primary:#ffac8c; --primary-active:#ff9678; --primary-hover:#ffc6a9;
-  --primary-light:#4a3026; --on-primary:#31180f;
-  --border:#414943; --border-light:#353c38; --input-bg:#1c211f;
-  --btn-default-bg:#323b37; --btn-default-hover:#3a4740; --code-bg:#303832;
-  --bamboo:#90d6bb; --wash:linear-gradient(90deg,#121f1afa,#182522aa 50%,#121b162a);
-}
-.is-android [hidden], .is-android #navToggle, .is-android .free-notice,
-.is-android #openBooks, .is-android .brand-sub, .is-android #themeLabel,
-.is-android .config-tabs, .is-android kbd { display:none !important; }
-.is-android .sidebar {
-  display:flex; flex-flow:row nowrap; align-items:center; justify-content:space-between;
-  height:auto; width:100%; background:var(--bg); border:0; position:static; overflow:visible;
-}
-.is-android .brand { padding:12px 16px; gap:9px; }
-.is-android .brand svg { width:29px; height:29px; }
-.is-android .brand path:first-child { fill:var(--bamboo); }
-.is-android .brand path:nth-child(2) { fill:var(--primary); }
-.is-android .brand path:last-child { fill:#c59660; }
-.is-android .sidebar-footer { margin:0; padding:4px 12px; border:0; width:auto; }
-.is-android #themeToggle { padding:0; width:44px; justify-content:center; color:var(--text-secondary); }
-.is-android .main-content { padding:4px 16px 16px; margin:0; min-height:0; width:100%; max-width:none; }
-.is-android #navigation {
-  display:grid !important; grid-template-columns:repeat(4,1fr); position:fixed;
-  inset:auto 0 0; z-index:10; margin:0; padding:5px 8px calc(6px + env(safe-area-inset-bottom));
-  background:var(--surface); box-shadow:0 -4px 14px #291c0c08;
-  border:0; border-top:1px solid var(--border); border-radius:0; max-height:none;
-}
-.is-android #navigation a {
-  margin:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
-  font-size:12px; line-height:18px; padding:6px; min-height:54px; gap:4px; background:none;
-  color:var(--text-muted); border:0; box-shadow:none;
-}
-.is-android #navigation a.active { color:var(--primary); font-weight:700; }
-.is-android #navigation a::before, .is-android #navigation a::after { display:none; }
-.is-android #navigation a svg { width:21px; height:21px; color:inherit; }
-.is-android #subnav { display:flex; gap:20px; border-bottom:1px solid var(--border); margin:0 0 18px; }
-.is-android #subnav a { display:grid; place-items:center; min-height:44px; color:var(--text-secondary); text-decoration:none; }
-.is-android #subnav [aria-current] { color:var(--primary); border-bottom:2px solid currentColor; }
-.is-android #sources { width:100%; }
-.is-android .section { scroll-margin-top:180px; }
-.is-android #sources button { flex:1; justify-content:center; font-size:15px; min-height:44px; }
-.is-android #sources #others svg, .is-android .shelf-heading a, .is-android .shelf-heading svg { color:var(--bamboo); }
-.is-android #sourceBar { margin-bottom:16px; }
-.is-android .search-banner.card { --wash:linear-gradient(90deg,#fff6e8f5,transparent 90%); }
-[data-theme="dark"] .is-android .search-banner.card { --wash:linear-gradient(90deg,#14231ef5,#17231ed6 35%,#1523203a); }
-.is-android .search-banner h2, .is-android .shelf-heading h3 { font-family:var(--font-book); color:var(--text-main); }
-.is-android .search-banner p { color:var(--text-secondary); }
-.is-android :is(#q,#otherQuery) { min-width:0; width:0; flex:1; font-size:15px; }
-.is-android :is(button,button.sm,select,input:not([type=checkbox]),#hidePreview,.clear-query) { min-height:44px; }
-.is-android :is(button,a):active { opacity:.72; transform:scale(.98); }
-.is-android :is(.row,.resultHead,.file-actions,.jobHeader,.config-field,.actions) { flex-wrap:wrap; }
-.is-android :is(input,select,code,progress,button,.config-field > *, .jobHeader > *) { min-width:0; max-width:100%; }
-.is-android .table-wrap { background:none; border:none; overflow:visible; box-shadow:none; }
-.is-android .table, .is-android .table tbody { display:block; width:100%; min-width:0; }
-.is-android .table thead { display:none; }
-.is-android .table tbody tr {
-  display:grid; gap:6px; grid-template-columns:minmax(0,1fr); margin:0 0 12px; padding:14px;
-  background:var(--surface); border:1px solid var(--border); border-radius:14px;
-}
-.is-android .table tbody tr td {
-  display:block; padding:0; width:auto; max-width:100%; white-space:normal; text-align:left;
-  color:var(--text-secondary); background:none; border:0; overflow-wrap:anywhere;
-}
-.is-android .table tr td:first-child { font-size:16px; font-weight:600; color:var(--text-main); }
-.is-android .table tr td:last-child { justify-self:end; }
-.is-android .table .empty-row td { justify-self:center; padding:20px 0; }
-.is-android .table a { display:inline-flex; align-items:center; min-height:44px; max-width:100%; }
-.is-android #otherResults select.versions { width:100%; max-width:100%; }
-.is-android :is(.modalCard,dialog) { width:min(94vw,540px); max-height:88dvh; overflow:auto; padding:16px; }
-.is-android #previewContent .row { flex-wrap:wrap; }
-.is-android #hubNotice { bottom:86px; }
-.is-android :is(.book-shelf,.shelf-heading) { margin-top:14px; }
-.is-android .classics { column-gap:18px; row-gap:14px; }
-.is-android .classics strong { margin-top:6px; }
-.is-android .classics .cover { max-height:clamp(122px,15.4dvh,164px); }
-.is-android .search-banner:not(.compact) :is(#searchForm,#otherSearch) { margin-top:20px; }
-.is-android .shelf-heading { margin-bottom:8px; }
-.is-android .classics button { align-items:center; }
-.is-android .classics .cover { width:min(100%,clamp(82px,10.3dvh,110px)); font-size:min(19cqi,2.1dvh); }
-.is-android .search-banner.card:not(.compact) { padding-top:18px; }
-.is-android .classics button:is(:hover,:focus-visible) .cover { transform:none; }
-.is-android #sourceNames label { min-height:44px; display:flex; align-items:center; }
-.is-android .search-banner .clear-query { width:44px; }
 
-.is-android .hubUpdates { margin:16px 0; display:grid; gap:12px; }
-.is-android :is(.hubUpdates,#hubUpdate) h3 { font-size:18px; margin:0; color:var(--text-main); }
-.is-android .updateLine { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:44px; }
-.is-android .updateLine button { flex:none; }
-.is-android .autoUpdate { width:21px; height:21px; accent-color:var(--bamboo); }
-.is-android .updateActions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
-.is-android .updateActions button { flex:1 0 auto; }
-.is-android .hubUpdates :is(details,.ruleBlock) { border-top:1px solid var(--border-light); padding-top:12px; }
-.is-android .hubUpdates summary { line-height:40px; font-weight:600; }
-.is-android .mirrorUrl {
-  width:100%; box-sizing:border-box; padding:10px; color:var(--text-main);
-  background:var(--input-bg); border:1px solid var(--border); border-radius:10px;
+.is-android [hidden],
+.is-android #navToggle,
+.is-android .free-notice,
+.is-android #openBooks,
+.is-android .brand-sub,
+.is-android #themeLabel,
+.is-android #glassLabel,
+.is-android #glassToggle .glass-state,
+.is-android .config-tabs,
+.is-android kbd {
+  display: none !important;
 }
-.is-android .updateReport { margin:8px 0; }
-.is-android .hubUpdates details .updateActions { margin-bottom:10px; }
-.is-android :is(.updateMessage,.ruleNotice,.updateReport,.updateNotes) { white-space:pre-wrap; overflow-wrap:anywhere; }
-.is-android :is(.updateMessage,.ruleNotice) { font-size:14px; color:var(--bamboo); }
-.is-android :is(.updateMessage,.ruleNotice,.updateReport):empty { display:none; }
-.is-android #hubUpdate {
-  margin:auto; background:var(--surface); color:var(--text-main); box-sizing:border-box;
-  border:1px solid var(--border); border-radius:18px; max-width:420px; max-height:85vh;
+
+/* Header: transparent airy row with circular elevated action buttons */
+html body.is-android .sidebar {
+  display: flex;
+  flex-flow: row nowrap;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  z-index: 2;
+  height: auto;
+  width: 100%;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 0;
+  box-shadow: none;
+  overflow: visible;
 }
-.is-android #hubUpdate::backdrop { background:#11181480; }
-.is-android .updateNotes { font-size:15px; line-height:1.65; max-height:34vh; overflow:auto; margin:14px 0; }
-.is-android #hubUpdate progress { width:100%; accent-color:var(--bamboo); }
-.is-android #hubUpdate .secondary button { background:none; border:0; color:var(--text-secondary); box-shadow:none; }
-.is-android #navigation a.hasUpdate { position:relative; }
+
+.is-android .brand {
+  padding: 12px 16px 10px;
+  gap: 10px;
+}
+
+.is-android .brand svg {
+  width: 30px;
+  height: 30px;
+}
+
+.is-android .brand-title {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+html body.is-android .sidebar-footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 16px 4px 4px;
+  border: 0;
+  width: auto;
+}
+
+html body.is-android #themeToggle,
+html body.is-android #glassToggle {
+  padding: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-pill);
+  justify-content: center;
+  color: var(--text-main);
+  background: var(--glass-chrome);
+  -webkit-backdrop-filter: var(--glass-blur-md);
+  backdrop-filter: var(--glass-blur-md);
+  border: 1px solid var(--glass-border-outer);
+  box-shadow: var(--glass-highlight-soft), var(--glass-shadow-sm);
+}
+
+html body.is-android #glassToggle[aria-pressed="true"] {
+  background: var(--primary-light);
+  color: var(--primary);
+  border-color: var(--primary-ring);
+}
+
+.is-android .main-content {
+  padding: 4px 14px 18px;
+  margin: 0;
+  min-height: 0;
+  width: 100%;
+  max-width: none;
+}
+
+/* Floating capsule bottom navigation dock */
+body.is-android #navigation {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  top: auto;
+  z-index: 15;
+  margin: 0 auto;
+  max-width: 520px;
+  padding: 6px 8px;
+  gap: 4px;
+  background: var(--glass-chrome);
+  -webkit-backdrop-filter: var(--glass-blur-lg);
+  backdrop-filter: var(--glass-blur-lg);
+  border: 1px solid var(--glass-border-outer);
+  border-radius: 28px;
+  box-shadow: var(--glass-highlight-soft), 0 12px 32px -10px rgba(72, 34, 34, 0.22), 0 2px 6px rgba(72, 34, 34, 0.08);
+  max-height: none;
+}
+
+:root[data-theme="dark"] body.is-android #navigation {
+  box-shadow: var(--glass-highlight-soft), 0 14px 36px -8px rgba(0, 0, 0, 0.58);
+}
+
+.is-android #navigation a {
+  position: relative;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 15px;
+  padding: 4px 4px 5px;
+  min-height: 54px;
+  gap: 3px;
+  background: transparent;
+  color: var(--text-muted);
+  border: 0;
+  border-radius: 22px;
+  box-shadow: none;
+}
+
+.is-android #navigation a svg {
+  width: 22px;
+  height: 22px;
+  padding: 4px 14px;
+  box-sizing: content-box;
+  border-radius: var(--radius-pill);
+  color: inherit;
+  opacity: 1;
+  transition: background-color 0.2s var(--ease-out), color 0.2s var(--ease-out);
+}
+
+.is-android #navigation a::before,
+.is-android #navigation a::after {
+  display: none;
+}
+
+.is-android #navigation a.active {
+  color: var(--primary);
+  font-weight: 700;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.is-android #navigation a.active svg {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
 .is-android #navigation a.hasUpdate::after {
-  content:""; display:block; position:absolute; top:4px; left:calc(50% + 10px);
-  width:8px; height:8px; border-radius:50%; background:var(--primary);
+  content: "";
+  display: block;
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 12px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--primary-vivid);
+  box-shadow: 0 0 0 2px var(--surface-elevated);
+}
+
+/* Segmented white capsule source bar & subnav */
+.is-android #sourceBar {
+  margin-bottom: 12px;
+}
+
+.is-android #sources {
+  width: 100%;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+}
+
+.is-android #sources button {
+  flex: 1;
+  justify-content: center;
+  font-size: 14.5px;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+
+.is-android #subnav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  margin: 0 0 14px;
+  background: var(--glass-chip);
+  -webkit-backdrop-filter: var(--glass-blur-md);
+  backdrop-filter: var(--glass-blur-md);
+  border: 1px solid var(--glass-border-outer);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--glass-highlight-soft), var(--glass-shadow-sm);
+}
+
+.is-android #subnav a {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.2s var(--ease-out), color 0.2s var(--ease-out);
+}
+
+.is-android #subnav [aria-current] {
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 700;
+  box-shadow: 0 3px 10px -3px var(--primary-ring);
+}
+
+.is-android .section {
+  scroll-margin-top: 180px;
+}
+
+/* Search hero & classic shelf balanced for above-the-fold on 360-412x844 */
+.is-android .search-banner.card:not(.compact) {
+  padding: 18px 16px 16px;
+  border-radius: 24px;
+  background-position: 74% center;
+}
+
+.is-android .search-banner h2 {
+  font-family: var(--font-book);
+  font-size: 25px;
+  line-height: 1.28;
+  margin: 0 0 6px;
+}
+
+.is-android .search-banner p {
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 60%;
+}
+
+.is-android .search-banner:not(.compact) :is(#searchForm, #otherSearch) {
+  margin-top: 18px;
+}
+
+.is-android #searchForm,
+.is-android #otherSearch {
+  padding: 5px 5px 5px 14px;
+  gap: 6px;
+}
+
+.is-android .search-banner form > svg {
+  display: none;
+}
+
+.is-android :is(#q, #otherQuery) {
+  min-width: 0;
+  width: 0;
+  flex: 1;
+  font-size: 15px;
+  padding: 9px 0;
+}
+
+.is-android .search-banner button.primary {
+  min-width: 68px;
+  height: 42px;
+  padding: 0 16px;
+  font-size: 14.5px;
+}
+
+.is-android .search-banner .clear-query {
+  width: 44px;
+  height: 44px;
+}
+
+.is-android .book-shelf {
+  margin-top: 14px;
+  padding: 16px 16px 18px;
+  border-radius: 24px;
+}
+
+.is-android .shelf-heading {
+  margin-bottom: 12px;
+}
+
+.is-android .shelf-heading h3 {
+  font-family: var(--font-book);
+  font-size: 16.5px;
+}
+
+.is-android .classics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 14px;
+  row-gap: 14px;
+}
+
+.is-android .classics button {
+  align-items: center;
+}
+
+.is-android .classics .cover {
+  width: min(100%, clamp(80px, 10.6dvh, 108px));
+  max-height: clamp(118px, 15.6dvh, 160px);
+  font-size: min(19cqi, 2.05dvh);
+}
+
+.is-android .classics strong {
+  margin-top: 6px;
+  font-size: 13.5px;
+}
+
+.is-android .author {
+  font-size: 12px;
+}
+
+.is-android .classics button:is(:hover, :focus-visible) .cover {
+  transform: none;
+}
+
+/* Touch targets & overflow safety */
+.is-android :is(button, button.sm, select, input:not([type="checkbox"]), #hidePreview, .clear-query) {
+  min-height: 44px;
+}
+
+.is-android .config-field {
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between;
+  min-height: 54px;
+}
+
+.is-android .config-field .field-label {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.is-android .config-field select {
+  width: auto;
+  min-width: 112px;
+  max-width: 56%;
+}
+
+.is-android .config-field input[type="text"] {
+  width: auto;
+  flex: 1 1 160px;
+}
+
+.is-android :is(button, a):active {
+  opacity: 0.78;
+  transform: scale(0.98);
+}
+
+.is-android :is(.row, .resultHead, .file-actions, .jobHeader, .config-field, .actions) {
+  flex-wrap: wrap;
+}
+
+.is-android :is(input, select, code, progress, button, .config-field > *, .jobHeader > *) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Mobile Bento Card Tables */
+.is-android .table-wrap {
+  background: none;
+  border: none;
+  overflow: visible;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.is-android .table,
+.is-android .table tbody {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.is-android .table thead {
+  display: none;
+}
+
+.is-android .table tbody tr {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 0 12px;
+  padding: 15px 16px;
+  background: var(--glass-reading);
+  border: 1px solid var(--glass-border-outer);
+  border-radius: 20px;
+  box-shadow: var(--glass-highlight-soft), var(--glass-shadow-sm);
+}
+
+.is-android .table tbody tr td {
+  display: block;
+  padding: 0;
+  width: auto;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  color: var(--text-secondary);
+  background: none;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+
+.is-android .table tr td:first-child {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.is-android .table tr td:last-child {
+  justify-self: end;
+  margin-top: 4px;
+}
+
+.is-android .table .empty-row td {
+  justify-self: center;
+  padding: 20px 0;
+}
+
+.is-android .table a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+}
+
+.is-android #otherResults select.versions {
+  width: 100%;
+  max-width: 100%;
+}
+
+.is-android #sourceNames label {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+
+/* Cards, Status, Dialogs & Toast */
+.is-android .card {
+  border-radius: 22px;
+  padding: 16px 18px;
+}
+
+.is-android .status-hero-banner {
+  margin: -16px -18px 14px;
+  padding: 16px 18px;
+}
+
+.is-android .hero-seal {
+  flex: 0 0 54px;
+  width: 54px;
+  height: 54px;
+}
+
+.is-android h2 {
+  font-size: 22px;
+  margin-bottom: 14px;
+}
+
+.is-android :is(.modalCard, dialog) {
+  width: min(94vw, 540px);
+  max-height: 88dvh;
+  overflow: auto;
+  padding: 20px;
+  border-radius: 26px;
+}
+
+.is-android #previewContent .row {
+  flex-wrap: wrap;
+}
+
+.is-android #hubNotice:not(:empty) {
+  bottom: calc(92px + env(safe-area-inset-bottom));
+}
+
+/* Settings: Version, Updates & About Bento Cards */
+.is-android .hubUpdates {
+  margin: 14px 0;
+  display: grid;
+  gap: 12px;
+}
+
+.is-android :is(.hubUpdates, #hubUpdate, .hubAbout) h3 {
+  font-size: 17px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--text-main);
+}
+
+.is-android .updateLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-tonal);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.is-android .updateLine button {
+  flex: none;
+}
+
+.is-android .updateActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.is-android .updateActions button {
+  flex: 1 0 auto;
+  justify-content: center;
+}
+
+.is-android .hubUpdates .ruleBlock {
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-tonal);
+}
+
+.is-android .hubUpdates .ruleBlock .updateActions button {
+  background: var(--surface-elevated);
+  box-shadow: 0 1px 3px rgba(72, 34, 34, 0.06);
+}
+
+.is-android .hubUpdates details {
+  padding: 4px 14px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-tonal);
+}
+
+.is-android .hubUpdates summary {
+  line-height: 44px;
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.is-android .mirrorUrl {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 10px 14px;
+  color: var(--text-main);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.is-android .hubUpdates details .updateActions {
+  margin-bottom: 10px;
+}
+
+.is-android .hubUpdates details .updateActions button {
+  background: var(--surface-elevated);
+  box-shadow: 0 1px 3px rgba(72, 34, 34, 0.06);
+}
+
+.is-android .hubUpdates details > button {
+  margin-right: 6px;
+  margin-top: 4px;
+  background: var(--surface-elevated);
+  box-shadow: 0 1px 3px rgba(72, 34, 34, 0.06);
+}
+
+.is-android .updateReport {
+  margin: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.is-android :is(.updateMessage, .ruleNotice, .updateReport, .updateNotes) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.is-android :is(.updateMessage, .ruleNotice) {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--bamboo);
+}
+
+.is-android :is(.updateMessage, .ruleNotice, .updateReport):empty {
+  display: none;
+}
+
+.is-android .hubAbout {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 6px;
+}
+
+.is-android .hubAbout p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.is-android .hubAbout a {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.is-android .hubAbout .batteryRow {
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-tonal);
+  display: grid;
+  gap: 8px;
+}
+
+.is-android .hubAbout .actions {
+  justify-content: flex-start;
+}
+
+.is-android .hubAbout .batteryBtn {
+  background: var(--surface-elevated);
+  box-shadow: 0 1px 3px rgba(72, 34, 34, 0.06);
+}
+
+/* Update Dialog */
+.is-android #hubUpdate {
+  margin: auto;
+  background: var(--glass-modal);
+  -webkit-backdrop-filter: var(--glass-blur-lg);
+  backdrop-filter: var(--glass-blur-lg);
+  color: var(--text-main);
+  box-sizing: border-box;
+  border: 1px solid var(--glass-border-outer);
+  border-radius: 26px;
+  max-width: min(92vw, 420px);
+  max-height: 85vh;
+  box-shadow: var(--shadow-lg), var(--glass-highlight);
+}
+
+.is-android #hubUpdate::backdrop {
+  background: var(--overlay-bg);
+  -webkit-backdrop-filter: var(--glass-blur-backdrop);
+  backdrop-filter: var(--glass-blur-backdrop);
+}
+
+.is-android .updateNotes {
+  font-size: 14.5px;
+  line-height: 1.65;
+  max-height: 34vh;
+  overflow: auto;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-tonal);
+}
+
+.is-android #hubUpdate .updateTransfer {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.is-android #hubUpdate .updateActions:not(.secondary) button:not(.primary) {
+  background: var(--surface-tonal);
+  color: var(--text-main);
+}
+
+.is-android #hubUpdate .updateActions.secondary button {
+  background: transparent;
+  border: 0;
+  color: var(--text-secondary);
+  box-shadow: none;
+  font-weight: 500;
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  body.is-android #navigation,
+  html body.is-android #themeToggle,
+  html body.is-android #glassToggle,
+  .is-android #subnav,
+  .is-android #hubUpdate {
+    background: var(--surface-elevated);
+  }
 }
