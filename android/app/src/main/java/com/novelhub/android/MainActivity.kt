@@ -123,6 +123,8 @@ class MainActivity : Activity() {
         }
         when (message) {
             "books" -> browser?.evaluateJavascript("location.hash='library'", null)
+            "glass:airy", "glass:frosted" ->
+                prefs.edit().putString("glass", message.substringAfter(':')).apply()
             "theme:dark", "theme:light" -> {
                 prefs.edit().putString("theme", message.substringAfter(':')).apply()
                 theme(message == "theme:dark")
@@ -209,8 +211,15 @@ class MainActivity : Activity() {
                         "landscape.jpg", "classics.jpg" -> "image/jpeg"
                         "desktop.css", "mobile.css" -> "text/css"
                         "bridge.js", "desktop.js", "other.js", "android.js" -> "application/javascript"
-                        "theme.js" -> return WebResourceResponse("application/javascript", "UTF-8",
-                            (if (style == "dark" || style == "light") "localStorage.setItem('tnd.theme','$style')" else "").byteInputStream())
+                        "theme.js" -> {
+                            val theme = prefs.getString("theme", null)
+                            val glass = prefs.getString("glass", null)
+                            val script = buildString {
+                                if (theme == "dark" || theme == "light") append("localStorage.setItem('tnd.theme','$theme');")
+                                if (glass == "airy" || glass == "frosted") append("localStorage.setItem('tnd.glass','$glass');")
+                            }
+                            return WebResourceResponse("application/javascript", "UTF-8", script.byteInputStream())
+                        }
                         else -> return denied()
                     }
                     return WebResourceResponse(type, if (type.startsWith("image")) null else "UTF-8", assets.open("web/$name"))

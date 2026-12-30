@@ -19,7 +19,12 @@ const html = read(templates + '/index.html').replaceAll('{{WEB_BASE_PATH}}','')
     await page.addInitScript(() => {
       const state = {name:'1.2.0',code:2,auto:true,mirror:'',version:1,count:16,phase:'',bytes:0};
       window.updateCommands = [];
+      window.glassCommands = [];
       window.AndroidBridge = {post(raw) {
+        if (raw.startsWith('glass:')) {
+          window.glassCommands.push(raw);
+          return;
+        }
         if (/^(update|rules):/.test(raw)) {
           window.updateCommands.push(raw);
           state.show = raw === 'update:check';
@@ -66,6 +71,15 @@ const html = read(templates + '/index.html').replaceAll('{{WEB_BASE_PATH}}','')
       await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
       assert.equal(await page.evaluate(()=>scrollY),0);
       if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/'+width+mode+'.png'});
+      const glass = page.locator('#glassToggle');
+      assert.equal(await glass.getAttribute('aria-pressed'),'false');
+      for (const choice of ['airy','frosted']) {
+        await glass.click();
+        assert.equal(await glass.getAttribute('aria-pressed'),String(choice === 'airy'));
+        assert.deepEqual(await page.evaluate(()=>[document.documentElement.dataset.glass,
+          localStorage.getItem('tnd.glass')]),[choice,choice]);
+      }
+      assert.deepEqual(await page.evaluate(()=>window.glassCommands),['glass:airy','glass:frosted']);
       for (const hash of ['jobs','library','history','updates','config','status','search']) {
         await page.evaluate(key=>location.hash=key,hash);
         await page.waitForSelector('#'+hash+'.active',{timeout:2000});

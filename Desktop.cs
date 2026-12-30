@@ -28,7 +28,7 @@ namespace TomatoDesktop
         readonly System.Windows.Forms.Timer monitor = new System.Windows.Forms.Timer { Interval = 1200 };
         readonly EventWaitHandle activate;
         bool closing, checking, maximized, ready;
-        string themePath;
+        readonly string themePath, glassPath;
 
         [STAThread]
         static int Main(string[] args)
@@ -67,6 +67,7 @@ namespace TomatoDesktop
             core = new Core(home, books);
             InitOtherBooks(test ?? Path.GetDirectoryName(books));
             themePath = Path.Combine(home, "theme.txt");
+            glassPath = Path.Combine(home, "glass.txt");
             Text = Title;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             StartPosition = FormStartPosition.CenterScreen;
@@ -186,8 +187,13 @@ namespace TomatoDesktop
                         Fail(new Exception("窗口渲染进程已停止。"));
                 };
                 string theme = File.Exists(themePath) ? File.ReadAllText(themePath).Trim() : "";
+                string glass = File.Exists(glassPath) ? File.ReadAllText(glassPath).Trim() : "";
                 string init = "if (location.origin === '" + core.Origin + "' && window === top) {\n";
+                // A page reload should keep changes made since this WebView started.
+                init += "if (!sessionStorage.getItem('tnd.restored')) {\n";
                 if (theme == "dark" || theme == "light") init += "localStorage.setItem('tnd.theme','" + theme + "');\n";
+                if (glass == "airy" || glass == "frosted") init += "localStorage.setItem('tnd.glass','" + glass + "');\n";
+                init += "sessionStorage.setItem('tnd.restored','1');\n}\n";
                 string script = Resource("bridge.js") + "\n" + Resource("desktop.js").Replace("/*STYLES*/", Resource("desktop.css"))
                     + "\n" + Resource("other.js");
                 await browser.AddScriptToExecuteOnDocumentCreatedAsync(init + script + "\n}");
@@ -237,6 +243,10 @@ namespace TomatoDesktop
             if (cmd == "theme:dark" || cmd == "theme:light")
             {
                 try { File.WriteAllText(themePath, cmd.Substring(6)); } catch (IOException) { }
+            }
+            if (cmd == "glass:airy" || cmd == "glass:frosted")
+            {
+                try { File.WriteAllText(glassPath, cmd.Substring(6)); } catch (IOException) { }
             }
             if (cmd == "pick") BeginInvoke(new Action(PickFolder));
         }

@@ -7,13 +7,13 @@ document.addEventListener('DOMContentLoaded', () => {
   sourceBar.innerHTML = `
     <div id="sources" role="group" aria-label="选择小说来源">
       <button id="tomato" aria-pressed="true">
-        <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-         <path d="M12 8.3C8 4 1.8 7.4 2 13.5 2.2 19.3 7 22 12 22s9.8-2.7 10-8.5C22.2 7.4 16 4 12 8.3Z"/>
-         <path d="M12 7C10 4 6 5 5 3c3-.6 5 .1 6 1 0-2 1-3 3-3l-1 3c2-1 4-1 6-1-1 2-5 1-7 4Z"/></svg>番茄小说<span id="tomatoCount"></span>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+         <path fill="currentColor" fill-opacity=".16" d="M12 7.8c-4.6-1.8-8.6 1.5-8.6 6.2 0 4.3 3.7 7 8.6 7s8.6-2.7 8.6-7c0-4.7-4-8-8.6-6.2Z"/>
+         <path d="M12 7.6c-.4-2 .4-3.7 1.8-4.6m-1.8 4.6C10.5 6 8.8 5.2 6.8 5.5m5.2 2.1c1.5-1.6 3.2-2.4 5.2-2.1m-8 6.3a3.6 3.6 0 0 1 1.8-2"/></svg>番茄小说<span id="tomatoCount"></span>
       </button>
       <button id="others" aria-pressed="false">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-         <path d="M3 4h5v16H3zm5 0h5v16H8zm6 2 4-1 4 14-4 1zM3 8h5m0 8h5"/></svg>其他小说<span id="otherCount"></span>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+         <rect x="3" y="4.2" width="4.4" height="15.6" rx="1.2" fill="currentColor" fill-opacity=".1"/><rect x="8.8" y="4.2" width="4.4" height="15.6" rx="1.2"/><rect x="15.1" y="4.8" width="4.4" height="14.8" rx="1.2" transform="rotate(-11 17.3 19.6)"/><path d="M5.2 8.2v7.6m5.8-7.6v7.6" opacity=".8"/></svg>其他小说<span id="otherCount"></span>
       </button>
     </div>`;
   main.prepend(sourceBar);
@@ -83,7 +83,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <button value="ok" class="danger-confirm">确认移除</button></form>
     </dialog>
     <dialog id="otherDialog" aria-labelledby="detailHeading">
-      <div class="dialogTitle"><h3 id="detailHeading">书籍详情</h3><button aria-label="关闭" id="hidePreview">×</button></div>
+      <div class="dialogTitle"><h3 id="detailHeading">书籍详情</h3><button aria-label="关闭" id="hidePreview"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg></button></div>
       <div id="otherDetails" aria-live="polite"></div>
       <form id="otherDownload" hidden>
         <div class="config-field"><label for="outFormat">文件格式</label><select id="outFormat"></select></div>
@@ -110,8 +110,8 @@ document.addEventListener('DOMContentLoaded', () => {
     el.classList.toggle('is-loading', mode === 'loading');
     el.classList.toggle('is-error', mode === 'error');
   };
-  const idleIcon = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`;
+  const idleIcon = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M5.5 19.2v-13A2.4 2.4 0 0 1 7.9 3.8h10.6v16.4H7.9a2.4 2.4 0 0 1-2.4-2.4Zm0 0a2.4 2.4 0 0 1 2.4-2.4h10.6"/><path d="M10.2 8.2h4.6" opacity=".65"/></svg>`;
   const skeletonMarkup = `<div class="skeleton-wrap" aria-busy="true">
     <span class="sr-only">正在读取书籍信息和目录…</span>
     <div class="skeleton skeleton-title"></div>

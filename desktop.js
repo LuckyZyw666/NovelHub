@@ -35,7 +35,7 @@ function setupSearch(section, resetResults) {
   submit.insertAdjacentHTML('beforebegin', `
     <kbd>Ctrl K</kbd>
     <button type="button" class="clear-query" aria-label="清空搜索" title="清空搜索" hidden>
-      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
     </button>`);
   const clear = form.querySelector('.clear-query');
   const syncInput = () => {
@@ -61,8 +61,8 @@ function setupSearch(section, resetResults) {
   shelf.innerHTML = `
     <div class="recent" hidden><span>最近搜索</span><div role="status"></div><button type="button" aria-label="清空最近搜索">清空</button></div>
     <div class="shelf-heading">
-      <h3><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true">
-        <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14"/></svg>经典名著</h3>
+      <h3><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 6.8C9.8 5.1 6.7 4.5 3.5 5.3v12.8c3.2-.8 6.3-.2 8.5 1.5 2.2-1.7 5.3-2.3 8.5-1.5V5.3c-3.2-.8-6.3-.2-8.5 1.5Z"/><path d="M12 6.8v12.8"/></svg>经典名著</h3>
       ${link}
     </div>
     <div class="classics">${classics.map(([title,author]) => `
@@ -159,10 +159,10 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!root.dataset.theme) {
     root.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }
-  $('.brand').innerHTML = `<svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true">
-    <path fill="#285ab4" d="M2 9q10 0 17 7v20Q12 31 2 31Z"/>
-    <path fill="#427be0" d="M38 9q-10 0-17 7v20q7-5 17-5Z"/>
-    <path fill="#81b5f5" d="M6 3q8 1 14 8 6-7 14-8v5q-7 1-14 7Q13 9 6 8Z"/></svg>
+  $('.brand').innerHTML = `<svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
+    <path fill="#285ab4" d="M5 10.5c5.8 0 11 2.2 14.2 6.2V34c-3.2-3.4-8.4-5-14.2-5a2 2 0 0 1-2-2V12.5a2 2 0 0 1 2-2Z"/>
+    <path fill="#4a84e8" d="M35 10.5c-5.8 0-11 2.2-14.2 6.2V34c3.2-3.4 8.4-5 14.2-5a2 2 0 0 0 2-2V12.5a2 2 0 0 0-2-2Z"/>
+    <path fill="#8cbcf8" d="M9.5 4.8c4.3.7 8 2.9 10.5 6.4 2.5-3.5 6.2-5.7 10.5-6.4v4.4c-4.2.9-7.8 3.2-10.5 6.8-2.7-3.6-6.3-5.9-10.5-6.8Z"/></svg>
     <h1 class="brand-meta"><span class="brand-title" translate="no">NovelHub</span><span class="brand-sub">小说下载器</span></h1>`;
   const skip = document.createElement('a');
   skip.href = '#main';
@@ -173,13 +173,73 @@ document.addEventListener('DOMContentLoaded', () => {
   main.tabIndex = -1;
   skip.onclick = event => { event.preventDefault(); main.focus(); };
   document.body.prepend(skip);
+  const iconSvg = (body, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  const navIcons = {
+    search: '<circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.2 4.2"/>',
+    jobs: '<path d="M12 3.8v10.7m0 0-4-4m4 4 4-4"/><path d="M4.5 15.8v2.2a2.2 2.2 0 0 0 2.2 2.2h10.6a2.2 2.2 0 0 0 2.2-2.2v-2.2"/>',
+    library: '<path d="M3.8 7.6A2.2 2.2 0 0 1 6 5.4h4.1l1.9 2.2H18a2.2 2.2 0 0 1 2.2 2.2v7.6A2.2 2.2 0 0 1 18 19.6H6a2.2 2.2 0 0 1-2.2-2.2Z"/><path d="M3.8 10.6h16.4" opacity=".42"/>',
+    history: '<path d="M4.8 12a7.2 7.2 0 1 0 2.1-5.1L4.2 9.4"/><path d="M4.2 5.2v4.2h4.2"/><path d="M12 8.2V12l2.6 1.8"/>',
+    updates: '<path d="M19.2 10.2A7.4 7.4 0 0 0 6.8 6.8L4.6 9"/><path d="M4.6 5.1V9h3.9"/><path d="M4.8 13.8a7.4 7.4 0 0 0 12.4 3.4l2.2-2.2"/><path d="M19.4 18.9V15h-3.9"/>',
+    status: '<path d="M3.5 12h3.4l2.3-5.8 4.4 11.6 2.5-5.8h4.4"/>',
+    config: '<circle cx="12" cy="12" r="2.9"/><path d="M19.4 12a7.4 7.4 0 0 0-.1-1.3l2-1.4-1.8-3.1-2.3.8a7.7 7.7 0 0 0-2.2-1.3l-.4-2.4h-3.6l-.4 2.4a7.7 7.7 0 0 0-2.2 1.3l-2.3-.8-1.8 3.1 2 1.4a7.4 7.4 0 0 0 0 2.6l-2 1.4 1.8 3.1 2.3-.8a7.7 7.7 0 0 0 2.2 1.3l.4 2.4h3.6l.4-2.4a7.7 7.7 0 0 0 2.2-1.3l2.3.8 1.8-3.1-2-1.4c.1-.4.1-.9.1-1.3Z"/>'
+  };
+  const glassIcons = {
+    frosted: '<rect x="3.5" y="4.5" width="17" height="15" rx="4" fill="currentColor" fill-opacity=".22"/><path d="M8.2 14.5 14.5 8.2m-1.8 6.8 3.6-3.6" opacity=".62"/>',
+    airy: '<rect x="3.5" y="5.5" width="16" height="14.5" rx="4" fill="currentColor" fill-opacity=".06"/><path d="M7.6 14.2 13.4 8.4m-1.4 6.6 3.4-3.4" opacity=".52"/><path d="M18.2 2.8v3.6m-1.8-1.8h3.6"/>'
+  };
+  const themeIcons = {
+    sun: '<circle cx="12" cy="12" r="3.9" fill="currentColor" fill-opacity=".14"/><path d="M12 3.2v2m0 13.6v2M3.2 12h2m13.6 0h2m-15-6.2 1.4 1.4m9.6 9.6 1.4 1.4m0-12.4-1.4 1.4m-9.6 9.6-1.4 1.4"/>',
+    moon: '<path d="M19.8 14.3A7.6 7.6 0 0 1 9.7 4.2a7.9 7.9 0 1 0 10.1 10.1Z" fill="currentColor" fill-opacity=".12"/><circle cx="17.8" cy="6.2" r=".9" fill="currentColor" stroke="none"/>'
+  };
+  const syncThemeIcon = () => {
+    const icon = $('#themeIcon');
+    if (!icon) return;
+    const isDark = root.dataset.theme === 'dark';
+    icon.setAttribute('stroke-width', '1.65');
+    icon.setAttribute('stroke-linecap', 'round');
+    icon.setAttribute('stroke-linejoin', 'round');
+    const desired = isDark ? themeIcons.sun : themeIcons.moon;
+    icon.dataset.hubIcon = isDark ? 'sun' : 'moon';
+    icon.innerHTML = desired;
+  };
+  const glassBtn = document.createElement('button');
+  glassBtn.type = 'button';
+  glassBtn.id = 'glassToggle';
+  glassBtn.className = 'theme-toggle';
+  glassBtn.innerHTML = `<span id="glassIconWrap" aria-hidden="true"></span><span id="glassLabel"></span><span class="glass-state" aria-hidden="true"></span>`;
+  const readGlass = () => {
+    try { return localStorage.getItem('tnd.glass') === 'airy' ? 'airy' : 'frosted'; } catch { return 'frosted'; }
+  };
+  const applyGlass = mode => {
+    const airy = mode === 'airy';
+    root.dataset.glass = mode;
+    glassBtn.setAttribute('aria-pressed', String(airy));
+    const nextHint = airy ? '通透玻璃已开启，点击切换为凝练磨砂' : '通透玻璃已关闭（当前凝练磨砂），点击开启';
+    glassBtn.title = nextHint;
+    glassBtn.setAttribute('aria-label', nextHint);
+    glassBtn.querySelector('#glassLabel').textContent = '通透玻璃';
+    const wrap = glassBtn.querySelector('#glassIconWrap');
+    wrap.innerHTML = iconSvg(glassIcons[mode]);
+    wrap.style.display = 'inline-flex';
+  };
+  glassBtn.onclick = () => {
+    const next = root.dataset.glass === 'airy' ? 'frosted' : 'airy';
+    try { localStorage.setItem('tnd.glass', next); } catch {}
+    applyGlass(next);
+    // The local server uses a new port on restart, so the host also saves this preference.
+    send('glass:' + next);
+  };
+  $('#themeToggle').before(glassBtn);
+  applyGlass(readGlass());
+  syncThemeIcon();
+  new MutationObserver(syncThemeIcon).observe(root, {attributes: true, attributeFilter: ['data-theme']});
   for (const icon of document.querySelectorAll('.sidebar svg')) icon.setAttribute('aria-hidden','true');
   $('#themeToggle').setAttribute('aria-labelledby','themeLabel');
   const nav = $('.nav');
   nav.id = 'navigation';
   nav.setAttribute('aria-label','主导航');
   nav.insertAdjacentHTML('beforebegin', `<button type="button" id="navToggle" aria-controls="navigation" aria-expanded="false">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
+    ${iconSvg('<path d="M4.2 6.5h15.6M4.2 12h15.6M4.2 17.5h10.8"/>', 20)}
     菜单</button>`);
   const menu = $('#navToggle');
   const closeMenu = () => menu.setAttribute('aria-expanded','false');
@@ -206,6 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updates:'书籍更新', status:'运行状态', config:'配置'
   })) {
     const link = $('.nav a[href="#' + key + '"]');
+    if (navIcons[key]) link.querySelector('svg')?.replaceWith(Object.assign(document.createElement('span'), {innerHTML: iconSvg(navIcons[key])}).firstElementChild);
     link.lastChild.textContent = label;
     nav.append(link);
   }
@@ -232,9 +293,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
   const open = button('openBooks','打开书库','books');
-  open.insertAdjacentHTML('afterbegin', `<svg width="16" height="16" viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M3 19V5Q3 4 4 4H10L12 7H20V11M3 20L6 11H23L20 20Z"/></svg>`);
+  open.insertAdjacentHTML('afterbegin', iconSvg('<path d="M3.8 18V6.8a2.2 2.2 0 0 1 2.2-2.2h3.9l1.9 2.2H18a2 2 0 0 1 2 2V11"/><path d="M3.8 18.2 6.1 12a1.8 1.8 0 0 1 1.7-1.2h12.6a1.1 1.1 0 0 1 1 1.5l-1.9 5.3a2 2 0 0 1-1.9 1.4H5.4a1.6 1.6 0 0 1-1.6-1.8Z"/>', 16));
   $('.main-content').prepend(open);
   $('#updates h2').textContent = '书籍更新';
   $('#status h2').textContent = '运行状态';
