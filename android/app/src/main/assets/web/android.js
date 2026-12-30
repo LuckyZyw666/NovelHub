@@ -110,26 +110,50 @@
     });
     document.querySelectorAll('[data-tab="yaml"], [data-tab="full"]').forEach(el => el.hidden = true);
     setupUpdates();
+    const guide = `<details class="batteryGuide">
+      <summary>不同手机怎么设置？</summary>
+      <p>在 NovelHub 应用信息里找到电池或耗电管理。不同系统的选项名称可能略有不同。</p>
+      <ul>
+        <li>小米 · 省电策略 → 无限制</li>
+        <li>OPPO · 耗电管理 → 允许后台运行</li>
+        <li>vivo · 后台耗电管理 → 允许后台高耗电</li>
+        <li>华为 · 应用启动管理 → 手动管理 → 允许后台活动</li>
+      </ul>
+    </details>`;
+    for (const heading of document.querySelectorAll('#jobs h2, #otherPage [data-page="jobs"] h2')) {
+      heading.insertAdjacentHTML('afterend', `<aside class="card batteryHint" hidden>
+        <strong>锁屏后下载变慢或中断？</strong>
+        <p>可将 NovelHub 的电池使用设为「无限制」。这可能会增加耗电。</p>
+        ${guide}
+        <div class="actions"><button type="button" class="sm primary batteryBtn">打开应用设置</button>
+          <button type="button" class="sm dismissBattery">不再提示</button></div>
+      </aside>`);
+    }
     for (const section of document.querySelectorAll('#config, [data-page="config"]')) {
       section.insertAdjacentHTML('beforeend', `<div class="card hubAbout">
         <div class="batteryRow">
           <p class="k">锁屏后下载中断时，可在系统设置的应用电池管理中允许 NovelHub 后台运行。</p>
+          ${guide}
           <div class="actions"><button type="button" class="sm batteryBtn">后台电池设置</button><span class="k batteryStatus"></span></div>
         </div>
         <p>NovelHub · 免费开源 · <a href="https://github.com/LuckyZyw666/NovelHub/tree/main/android">Android 修改源码</a></p>
         <p class="k">Tomato 2.5.3 · MIT ／ so-novel 1.12.1 · AGPL-3.0</p>
       </div>`);
     }
-    const updateBattery = ignoring => {
+    const updateBattery = ({ignoring, showHint} = {}) => {
+      document.querySelectorAll('.batteryHint').forEach(el => {
+        el.hidden = !showHint || ignoring;
+      });
       document.querySelectorAll('.batteryStatus').forEach(el => {
-        el.textContent = ignoring ? '已允许后台无限制运行' : '建议设为无限制以避免锁屏中断';
+        el.textContent = ignoring ? '已豁免系统电池优化' : '未豁免系统电池优化';
       });
     };
     document.addEventListener('click', event => {
       if (event.target.closest('.batteryBtn')) hubBridge.post('battery:open');
+      if (event.target.closest('.dismissBattery')) hubBridge.post('battery:dismiss');
     });
     hubBridge.onMessage(message => {
-      if (message?.type === 'battery') updateBattery(!!message.data?.ignoring);
+      if (message?.type === 'battery') updateBattery(message.data);
     });
     hubBridge.post('battery:status');
   });

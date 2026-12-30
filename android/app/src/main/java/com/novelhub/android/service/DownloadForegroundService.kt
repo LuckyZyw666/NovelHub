@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import com.novelhub.android.Hub
 import com.novelhub.android.MainActivity
@@ -20,7 +22,7 @@ class DownloadForegroundService : Service() {
         private const val NOTIFICATION_ID = 100
         private const val DONE_NOTIFICATION_ID = 101
         private const val MAX_IDLE_TICKS = 5
-        private const val MAX_TOMATO_FAILURES = 30
+        private const val TIMEOUT_NOTIFICATION_ID = 102
     }
 
     private val hub get() = application as Hub
@@ -28,14 +30,15 @@ class DownloadForegroundService : Service() {
     private val exporter = Executors.newSingleThreadExecutor()
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private val powerManager by lazy { getSystemService(PowerManager::class.java) }
-    private lateinit var lock: PowerManager.WakeLock
+    private val main = Handler(Looper.getMainLooper())
+    private val locks by lazy { DownloadLocks(applicationContext) }
     @Volatile private var lastStart = 0
     @Volatile private var tomato = false
     @Volatile private var other = false
     @Volatile private var idle = 0
     @Volatile private var stopped = false
     private var foreground = false
-    private var tomatoFailures = 0
+    private val polling = TomatoPolling()
     private var tomatoHadDone = false
     private var tomatoError = false
     @Volatile private var exporting = false
@@ -59,16 +62,19 @@ class DownloadForegroundService : Service() {
         title: String,
         text: String? = null,
         job: Progress? = null,
-        ongoing: Boolean = job != null
+        ongoing: Boolean = job != null,
+        timeout: Boolean = false
     ): Notification {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val builder = Notification.Builder(this, "downloads")
-            .setSmallIcon(if (ongoing || job != null) android.R.drawable.stat_sys_download
+            .setSmallIcon(if (timeout) android.R.drawable.stat_notify_error
+                else if (ongoing || job != null) android.R.drawable.stat_sys_download
                 else android.R.drawable.stat_sys_download_done)
+            .setAutoCancel(!ongoing)
             .setContentTitle(title)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setCategory(if (timeout) Notification.CATEGORY_ERROR else Notification.CATEGORY_PROGRESS)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags))
         if (!text.isNullOrEmpty()) builder.setContentText(text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -94,6 +100,7 @@ class DownloadForegroundService : Service() {
     }
 
     private fun updateNotification(title: String, text: String, job: Progress?, ongoing: Boolean = job != null) {
+        if (stopped) return
         val key = "$title|$text|${job?.id}|${job?.done}|${job?.total}|${job?.indeterminate}|$ongoing"
         if (key == lastNotificationKey) {
             unchangedTicks++
@@ -106,7 +113,7 @@ class DownloadForegroundService : Service() {
 
     private fun nextPollDelayMs(): Long {
         if (exporting) return 1500L
-        if (tomatoFailures >= 5) return 2000L
+        polling.retryDelayMs?.let { return it }
         val screenOn = runCatching { powerManager.isInteractive }.getOrDefault(true)
         return when {
             !screenOn && unchangedTicks >= 2 -> 3000L
@@ -132,8 +139,11 @@ class DownloadForegroundService : Service() {
         }
     }
 
-    private fun refreshWakeLock() {
-        if (::lock.isInitialized) lock.acquire(TimeUnit.HOURS.toMillis(6))
+    private fun syncLocks(startId: Int, active: Boolean) {
+        val pendingExport = exporting || other || (tomato && tomatoHadDone)
+        main.post {
+            if (!stopped && lastStart == startId) locks.setActive(active, pendingExport)
+        }
     }
 
     private fun cancelJob(id: String) {
@@ -148,11 +158,7 @@ class DownloadForegroundService : Service() {
         manager.createNotificationChannel(NotificationChannel("downloads", "书籍下载", NotificationManager.IMPORTANCE_LOW))
         promoteForeground(notification("正在准备下载", ongoing = true))
         hub.downloading = true
-        lock = powerManager
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NovelHub:download").apply {
-                setReferenceCounted(false)
-            }
-        refreshWakeLock()
+        locks.start()
         scheduleNextPoll()
     }
 
@@ -165,9 +171,9 @@ class DownloadForegroundService : Service() {
                 hub.monitoringTomato = true
                 idle = 0
                 unchangedTicks = 0
-                refreshWakeLock()
+                locks.setActive(true)
                 worker.execute {
-                    tomatoFailures = 0
+                    polling.reset()
                     tomatoError = false
                 }
             }
@@ -176,18 +182,19 @@ class DownloadForegroundService : Service() {
                 hub.monitoringOther = true
                 idle = 0
                 unchangedTicks = 0
-                refreshWakeLock()
+                locks.setActive(true)
             }
             "cancel" -> {
                 val id = intent.getStringExtra("id")
-                if (id != null) worker.execute { cancelJob(id) }
+                // A slow jobs poll must not block notification actions.
+                if (id != null) hub.commands.execute { cancelJob(id) }
             }
         }
         return START_NOT_STICKY
     }
 
     private fun pollTomato(): Pair<Progress?, Boolean> {
-        val items = hub.core.api("/api/jobs").getJSONArray("items")
+        val items = hub.core.api("/api/jobs", background = true).getJSONArray("items")
         var running: Progress? = null
         var queued: Progress? = null
         var activeCount = 0
@@ -235,24 +242,25 @@ class DownloadForegroundService : Service() {
         val stopId = lastStart
         if (stopId == 0) return
         var current: Progress? = null
-        var tomatoPollFailed = false
+        var waitingForCore = false
         if (tomato) {
             try {
                 val (job, hasDone) = pollTomato()
-                tomatoFailures = 0
+                polling.reset()
                 tomatoError = false
                 if (hasDone) tomatoHadDone = true
                 current = job
             } catch (_: Exception) {
-                tomatoPollFailed = true
-                tomatoFailures++
-                if (stopId == lastStart && (!hub.core.alive || tomatoFailures >= MAX_TOMATO_FAILURES)) {
+                if (stopped || stopId != lastStart) return
+                waitingForCore = polling.shouldRetry(hub.core.alive)
+                if (!waitingForCore) {
                     tomatoError = true
                     tomato = false
                     hub.monitoringTomato = false
                 }
             }
         }
+        if (stopped || stopId != lastStart) return
         if (current == null) {
             val active = if (other) hub.engine.running() else runCatching {
                 if (hub.hasRunningOther()) hub.engine.running() else null
@@ -271,16 +279,16 @@ class DownloadForegroundService : Service() {
                 current = Progress(active.getString("id"), active.getString("title"), done, total, total == 0, detail)
             }
         }
+        syncLocks(stopId, current != null || waitingForCore)
         if (current != null) {
             idle = 0
-            updateNotification(current.title, current.detail, current)
+            val detail = if (waitingForCore) "${current.detail} · 等待番茄核心响应" else current.detail
+            updateNotification(current.title, detail, current)
             return
         }
-        if (tomatoPollFailed && tomato) {
+        if (waitingForCore) {
             idle = 0
-            if (tomatoFailures >= 3) {
-                updateNotification("正在等待番茄核心响应…", "后台下载仍在保持运行", null, ongoing = true)
-            }
+            updateNotification("等待番茄核心响应", "正在保持后台下载", null, ongoing = true)
             return
         }
         if (exporting) return
@@ -329,7 +337,7 @@ class DownloadForegroundService : Service() {
     }
 
     private fun finish(text: String, stopId: Int) {
-        if (!stopSelfResult(stopId)) return
+        if (stopped || !stopSelfResult(stopId)) return
         stopped = true
         if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
             manager.notify(DONE_NOTIFICATION_ID, notification(text))
@@ -337,14 +345,22 @@ class DownloadForegroundService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         stopped = true
+        locks.close()
         stopSelf()
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED &&
+            manager.areNotificationsEnabled() && manager.getNotificationChannel("downloads")?.importance != NotificationManager.IMPORTANCE_NONE) {
+            manager.notify(TIMEOUT_NOTIFICATION_ID, notification("已达到系统后台下载时限",
+                "点此打开 NovelHub，检查并恢复未完成的任务", timeout = true))
+        } else {
+            getSharedPreferences("hub", MODE_PRIVATE).edit().putBoolean("downloadTimedOut", true).apply()
+        }
     }
 
     override fun onDestroy() {
         stopped = true
         worker.shutdownNow()
         exporter.shutdown()
-        if (::lock.isInitialized && lock.isHeld) lock.release()
+        locks.close()
         foreground = false
         hub.downloading = false
         hub.monitoringTomato = false

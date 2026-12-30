@@ -618,6 +618,37 @@ body.is-android #navigation {
   display: none;
 }
 
+.is-android .batteryHint {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  margin: 0 0 14px;
+}
+
+.is-android .batteryHint .actions {
+  margin: 4px 0 0;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.is-android .batteryHint p,
+.is-android .batteryGuide {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.is-android .batteryGuide summary {
+  color: var(--primary);
+  font-weight: 600;
+  padding: 5px 0;
+}
+
+.is-android .batteryGuide ul {
+  padding-inline-start: 18px;
+  margin: 6px 0 0;
+}
+
 .is-android .hubAbout {
   display: grid;
   gap: 10px;

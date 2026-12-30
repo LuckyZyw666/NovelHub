@@ -20,7 +20,13 @@ const html = read(templates + '/index.html').replaceAll('{{WEB_BASE_PATH}}','')
       const state = {name:'1.2.0',code:2,auto:true,mirror:'',version:1,count:16,phase:'',bytes:0};
       window.updateCommands = [];
       window.glassCommands = [];
+      window.batteryCommands = [];
       window.AndroidBridge = {post(raw) {
+        if (raw.startsWith('battery:')) {
+          window.batteryCommands.push(raw);
+          if (raw !== 'battery:open') window.__hubEmit({type:'battery',data:{ignoring:false,showHint:false}});
+          return;
+        }
         if (raw.startsWith('glass:')) {
           window.glassCommands.push(raw);
           return;
@@ -80,6 +86,21 @@ const html = read(templates + '/index.html').replaceAll('{{WEB_BASE_PATH}}','')
           localStorage.getItem('tnd.glass')]),[choice,choice]);
       }
       assert.deepEqual(await page.evaluate(()=>window.glassCommands),['glass:airy','glass:frosted']);
+      await page.evaluate(()=>location.hash='jobs');
+      await page.waitForSelector('#jobs.active');
+      const hint = page.locator('#jobs .batteryHint');
+      assert.ok(await hint.isHidden());
+      const battery = ignoring => page.evaluate(ignoring=>
+        window.__hubEmit({type:'battery',data:{ignoring,showHint:true}}), ignoring);
+      await battery(false);
+      await hint.locator('summary').click();
+      assert.equal(await hint.locator('li:visible').count(),4);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+      if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/battery'+width+mode+'.png'});
+      await hint.locator('.batteryBtn').click();
+      await battery(true);
+      assert.ok(await hint.isHidden());
+      await battery(false);
       for (const hash of ['jobs','library','history','updates','config','status','search']) {
         await page.evaluate(key=>location.hash=key,hash);
         await page.waitForSelector('#'+hash+'.active',{timeout:2000});
@@ -120,6 +141,12 @@ const html = read(templates + '/index.html').replaceAll('{{WEB_BASE_PATH}}','')
       for (const hash of ['search','library','history','jobs','config','status']) {
         await page.evaluate(key=>location.hash=key,hash);
         await page.waitForSelector('#otherPage [data-page="'+hash+'"]:visible',{timeout:2000});
+        if (hash === 'jobs') {
+          await page.locator('#otherPage .dismissBattery').click();
+          assert.equal(await page.locator('.batteryHint:not([hidden])').count(),0);
+          assert.deepEqual(await page.evaluate(()=>window.batteryCommands),
+            ['battery:status','battery:open','battery:dismiss']);
+        }
         const overflow = await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('.main-content,.table-wrap,.nav')]
           .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+1).map(el=>el.className+':'+el.scrollWidth));
         assert.deepEqual(overflow,[],[width,mode,hash,...overflow].join(' '));

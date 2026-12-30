@@ -33,6 +33,8 @@ class MainActivity : Activity() {
 
     private lateinit var bridge: AndroidBridge
     private val prefs by lazy { getSharedPreferences("hub", MODE_PRIVATE) }
+    private var checkingTomato = false
+    private var recheckTomato = false
     @Volatile internal var resumed = false
         private set
 
@@ -45,9 +47,13 @@ class MainActivity : Activity() {
     }
 
     private fun monitor(source: String) {
+        if (!prefs.getBoolean("downloadStarted", false)) {
+            prefs.edit().putBoolean("downloadStarted", true).apply()
+            emitBatteryStatus()
+        }
         runCatching { startForegroundService(Intent(this, DownloadForegroundService::class.java).setAction(source)) }
             .onFailure { Toast.makeText(this, "无法启动后台服务，请保持应用打开", Toast.LENGTH_LONG).show() }
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+        if (resumed && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED && !prefs.getBoolean("asked", false)) {
             prefs.edit().putBoolean("asked", true).apply()
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
@@ -66,16 +72,27 @@ class MainActivity : Activity() {
     private fun syncActiveDownloads() {
         if (hub.hasRunningOther()) ensureMonitor("other")
         if (!core.alive || (hub.downloading && hub.monitoringTomato)) return
+        // Leave and pause can arrive together. Recheck if a job was queued during the first query.
+        if (checkingTomato) {
+            recheckTomato = true
+            return
+        }
+        checkingTomato = true
         thread(isDaemon = true, name = "tomato-sync") {
             val active = runCatching { hasActiveTomatoJob() }.getOrDefault(false)
-            if (active) runOnUiThread {
-                if (resumed && !isDestroyed && !isFinishing) ensureMonitor("tomato")
+            runOnUiThread {
+                checkingTomato = false
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                val retry = recheckTomato
+                recheckTomato = false
+                if (active) ensureMonitor("tomato")
+                else if (retry) syncActiveDownloads()
             }
         }
     }
 
     private fun hasActiveTomatoJob(): Boolean {
-        val items = core.api("/api/jobs").optJSONArray("items") ?: return false
+        val items = core.api("/api/jobs", background = !resumed).optJSONArray("items") ?: return false
         for (i in 0 until items.length()) {
             val state = items.optJSONObject(i)?.optString("state")
             if (state == "running" || state == "queued") return true
@@ -88,12 +105,15 @@ class MainActivity : Activity() {
         val ignoring = runCatching {
             getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         }.getOrDefault(false)
-        bridge.emit(JSONObject().put("type", "battery").put("data", JSONObject().put("ignoring", ignoring)))
+        val showHint = !ignoring && prefs.getBoolean("downloadStarted", false) &&
+            !prefs.getBoolean("batteryDismissed", false)
+        bridge.emit(JSONObject().put("type", "battery").put("data",
+            JSONObject().put("ignoring", ignoring).put("showHint", showHint)))
     }
 
     private fun openBatterySettings() {
-        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         runCatching { startActivity(intent) }
             .recoverCatching { startActivity(fallback) }
             .onFailure { Toast.makeText(this, "无法打开电池设置，请在系统设置中手动调整", Toast.LENGTH_LONG).show() }
@@ -132,6 +152,10 @@ class MainActivity : Activity() {
             "tomato:download" -> monitor("tomato")
             "tomato:active" -> if (resumed) ensureMonitor("tomato")
             "battery:status" -> emitBatteryStatus()
+            "battery:dismiss" -> {
+                prefs.edit().putBoolean("batteryDismissed", true).apply()
+                emitBatteryStatus()
+            }
             "battery:open" -> openBatterySettings()
         }
     }
@@ -252,6 +276,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (prefs.getBoolean("downloadTimedOut", false)) {
+            prefs.edit().remove("downloadTimedOut").apply()
+            Toast.makeText(this, "已达到系统后台下载时限，请检查并恢复未完成的任务", Toast.LENGTH_LONG).show()
+        }
         hub.apkUpdater.resume(this)
         syncActiveDownloads()
         emitBatteryStatus()
@@ -259,12 +287,13 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        syncActiveDownloads()
         super.onPause()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (hub.hasRunningOther()) ensureMonitor("other")
+        syncActiveDownloads()
     }
 
     @Deprecated("Legacy Android back button")

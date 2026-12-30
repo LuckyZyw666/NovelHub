@@ -18,6 +18,9 @@ import kotlin.concurrent.thread
 class TomatoCoreRunner(private val context: Context) : AutoCloseable {
     private val http = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
         .callTimeout(6, TimeUnit.SECONDS).followRedirects(false).build()
+    // Long merges can delay the local jobs endpoint. Keep UI and cancel calls short.
+    private val backgroundHttp = http.newBuilder()
+        .readTimeout(18, TimeUnit.SECONDS).callTimeout(18, TimeUnit.SECONDS).build()
     private val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
     @Volatile private var process: Process? = null
@@ -89,11 +92,12 @@ class TomatoCoreRunner(private val context: Context) : AutoCloseable {
         }
     }
 
-    fun api(path: String, post: Boolean = false): JSONObject {
+    fun api(path: String, post: Boolean = false, background: Boolean = false): JSONObject {
         check(alive)
         val req = Request.Builder().url(origin + path).header("x-tomato-password", secret)
         if (post) req.post(ByteArray(0).toRequestBody())
-        return http.newCall(req.build()).execute().use {
+        val client = if (background && path == "/api/jobs" && !post) backgroundHttp else http
+        return client.newCall(req.build()).execute().use {
             check(it.isSuccessful) { "请求失败 ${it.code}" }
             JSONObject(it.body!!.string())
         }
