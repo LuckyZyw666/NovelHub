@@ -386,13 +386,24 @@ document.addEventListener('DOMContentLoaded', () => {
     return JSON.stringify([history ? 1 : 0, j.id, j.state, j.title, j.source, j.format,
       j.start, j.end, j.time || '', j.file || '', j.error || '', j.missing || []]);
   }
+  function progressPct(done, total) {
+    return total > 0 ? Math.max(0, Math.min(100, (done || 0) * 100 / total)) : 0;
+  }
   function updateActiveCard(card, j) {
     const total = j.end-j.start+1;
+    const done = j.done || 0;
+    const pct = progressPct(done, total);
     const bar = card.querySelector('progress');
     const label = card.querySelector('.jobProgress');
     const stateEl = card.querySelector('.stateText');
-    if (bar) { bar.max = total; bar.value = j.done || 0; }
-    if (label) label.textContent = (j.done || 0) + ' / ' + total;
+    if (bar) {
+      bar.max = total;
+      bar.value = done;
+      bar.style.setProperty('--pct', pct.toFixed(2) + '%');
+      bar.classList.toggle('is-empty', pct <= 0);
+      bar.classList.toggle('is-complete', pct >= 99.5);
+    }
+    if (label) label.textContent = done + ' / ' + total;
     if (stateEl) {
       if (j.failed) stateEl.textContent = j.failed + ' 章失败';
       else if (j.done === total) stateEl.textContent = '正在合并';
@@ -411,7 +422,11 @@ document.addEventListener('DOMContentLoaded', () => {
       ${j.file ? '<p>'+val(j.file)+'</p>' : ''}
       ${j.error ? '<p class="error">'+val(j.error)+'</p>' : ''}
       ${j.missing?.length ? '<details class="missing"><summary>查看失败章节（'+j.missing.length+' 章）</summary><p>第 '+val(j.missing.join('、'))+' 章</p></details>' : ''}
-      ${active ? '<div class="progressRow"><progress aria-label="下载章节" value="'+(j.done||0)+'" max="'+total+'"></progress><span class="k jobProgress">'+(j.done||0)+' / '+total+'</span></div>' : ''}
+      ${active ? (() => {
+        const pct = progressPct(j.done || 0, total);
+        const cls = pct <= 0 ? ' is-empty' : pct >= 99.5 ? ' is-complete' : '';
+        return '<div class="progressRow"><progress class="'+cls.trim()+'" style="--pct:'+pct.toFixed(2)+'%" aria-label="下载章节" value="'+(j.done||0)+'" max="'+total+'"></progress><span class="k jobProgress">'+(j.done||0)+' / '+total+'</span></div>';
+      })() : ''}
       <div class="actions">
       ${j.state === 'paused' ? `<button class="sm" data-clear="${val(j.id)}">放弃任务</button>
         <button class="sm primary" data-resume="${val(j.id)}">继续下载</button>` :

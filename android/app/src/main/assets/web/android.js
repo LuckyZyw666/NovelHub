@@ -553,8 +553,12 @@
       find('.updateNotes').textContent = release.notes || '暂无更新说明';
       find('.updateTransfer').hidden = !downloading;
       const progress = find('progress');
+      const pct = release.size > 0 ? Math.max(0, Math.min(100, d.bytes * 100 / release.size)) : 0;
       progress.max = release.size;
       progress.value = d.bytes;
+      progress.style.setProperty('--pct', pct.toFixed(2) + '%');
+      progress.classList.toggle('is-empty', pct <= 0);
+      progress.classList.toggle('is-complete', pct >= 99.5);
       find('.updateTransfer .k').textContent = [d.source, Math.floor(d.bytes * 100 / release.size) + '%',
         mb(d.bytes) + ' / ' + mb(release.size)].filter(Boolean).join(' · ');
       find('.updateMessage').textContent = downloading || d.show ? '' : status;
