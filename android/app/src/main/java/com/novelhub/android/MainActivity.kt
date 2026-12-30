@@ -23,6 +23,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import android.graphics.Color
 import com.novelhub.android.bridge.AndroidBridge
+import com.novelhub.android.reader.ReaderActivity
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -183,6 +184,9 @@ class MainActivity : Activity() {
             val action = body.optString("action")
             when (action) {
                 "folder" -> browser?.evaluateJavascript("location.hash='library'", null)
+                "read" -> runCatching {
+                    ReaderActivity.open(this, body.optBoolean("tomato"), body.getString("query"))
+                }.onFailure { Toast.makeText(this, "无法打开内置阅读器", Toast.LENGTH_SHORT).show() }
                 "open", "share" -> runCatching {
                     BookStore.open(this, if (body.optBoolean("tomato")) core.books else hub.otherFolder,
                         body.getString("query"), action == "share")

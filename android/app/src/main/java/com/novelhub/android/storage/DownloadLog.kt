@@ -114,7 +114,11 @@ class DownloadLog(private val context: Context) {
     fun startJob(jobId: String, engine: String, title: String, detail: String = ""): File {
         val existing = jobFiles[jobId]
         if (existing != null) return existing
-        val prefix = if (engine.contains("番茄")) "tomato" else "other"
+        val prefix = when {
+            engine.contains("番茄") -> "tomato"
+            engine.contains("阅读") -> "reader"
+            else -> "other"
+        }
         val stamp = stampFmt.get()!!.format(Date())
         val file = File(ensureDir(), LogPolicy.safeFileName(prefix, jobId, stamp))
         jobFiles[jobId] = file

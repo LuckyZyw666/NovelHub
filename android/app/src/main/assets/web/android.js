@@ -98,10 +98,25 @@
       for (const a of library.querySelectorAll('td:last-child a[href^="/download/"]:not([data-share])')) {
         a.dataset.share = 'true';
         a.textContent = '分享';
+        const rel = decodeURIComponent(a.pathname.slice('/download/'.length));
+        if (/\.(epub|txt)$/i.test(rel) && !a.parentElement?.querySelector('button[data-read-path]')) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'sm primary';
+          btn.dataset.readPath = rel;
+          btn.textContent = '阅读';
+          a.before(btn);
+        }
       }
       for (const a of library.querySelectorAll('a[href^="/download-zip/"]')) a.hidden = true;
     }).observe(library, {childList:true});
     library.addEventListener('click', event => {
+      const readBtn = event.target.closest('button[data-read-path]');
+      if (readBtn) {
+        event.preventDefault();
+        hubBridge.post('so:' + JSON.stringify({action:'read', tomato:true, query:readBtn.dataset.readPath}));
+        return;
+      }
       const link = event.target.closest('a[href^="/download/"]');
       if (!link) return;
       event.preventDefault();
@@ -139,7 +154,7 @@
           ${guide}
           <div class="actions"><button type="button" class="sm batteryBtn">后台电池设置</button><span class="k batteryStatus"></span></div>
         </div>
-        <p>NovelHub · 免费开源 · <a href="https://github.com/LuckyZyw666/NovelHub/tree/main/android">Android 修改源码</a></p>
+        <p>NovelHub · 免费开源 · <a href="https://github.com/LuckyZyw666/NovelHub">Github 地址</a></p>
         <p class="k">Tomato 2.5.3 · MIT ／ so-novel 1.12.1 · AGPL-3.0</p>
       </div>`);
     }

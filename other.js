@@ -167,8 +167,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const rows = [];
     files.forEach((f,i) => {
       if (!f.name.toLowerCase().includes(query) || (format && !f.name.toUpperCase().endsWith('.'+format))) return;
+      const canRead = hubBridge.platform === 'android' && /\.(epub|txt)$/i.test(f.name);
       rows.push(`<tr><td>${val(f.name)}</td><td>${fmtBytes(f.bytes)}</td>
         <td>${val(f.time)}</td><td><div class="file-actions">
+        ${canRead ? '<button class="sm primary" data-file="'+i+'" data-action="read">阅读</button>' : ''}
         <button class="sm" data-file="${i}" data-action="open">打开</button>
         ${hubBridge.platform === 'android'
           ? '<button class="sm" data-file="'+i+'" data-action="share">分享</button>'
