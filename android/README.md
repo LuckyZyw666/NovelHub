@@ -2,7 +2,7 @@
 
 支持 ARM64 手机，最低 Android 8.0（API 26），目标 API 35。需要支持现代 JavaScript 和 HTML dialog 的 Android System WebView。
 
-[NovelHub v1.1.0](https://github.com/LuckyZyw666/NovelHub/releases/tag/v1.1.0) 提供已通过真机测试的签名包 `NovelHub-1.0.0-alpha01-arm64-v8a.apk`。该版本尚无应用内更新入口。首次升级需要手动安装同签名的新 APK，之后可在“设置 → 偏好设置 → 版本与更新”中检查。
+**从 v1.1.0 迁移**　v1.2.0 内测版启用新的发布签名。已装 [v1.1.0](https://github.com/LuckyZyw666/NovelHub/releases/tag/v1.1.0) 的用户，请先将书籍导出到应用外并确认可以打开，再卸载旧版、安装新版。卸载会清除应用私有书库、设置和历史记录。首次安装可直接使用新版 APK。后续在“设置 → 偏好设置 → 版本与更新”中检查更新。
 
 ## 构建
 
@@ -45,12 +45,37 @@ $env:GRADLE_USER_HOME = "$PWD\target\android\gradle-home"
 
 ## 本地签名
 
+从 v1.2.0 起，正式包沿用别名 `novelhub` 的新发布密钥。公开签名证书的 SHA-256 为 `9b0738d3205b9d7ac28bdb733c4ce1c320bc4e1ca874c0b34f67391fbe8b7ea9`。可运行 `apksigner verify --print-certs 文件名.apk` 核对。
+
+macOS 构建机的密钥文件位于 `~/.android/novelhub-signing/novelhub.p12`，密码由登录钥匙串保管，服务名为 `com.novelhub.android.release`，账户为 `novelhub`。换机前请分别安全备份密钥和密码。不要上传到仓库或 Release。以下命令在仓库根目录运行，需设置 `ANDROID_HOME`、完成 Release 构建并确保 JDK 可用。
+
+```sh
+(
+  set -eu
+  tools="$ANDROID_HOME/build-tools/35.0.0"
+  version=$(sed -n 's/^versionName=//p' android/version.properties)
+  apk="dist/android/NovelHub-$version-arm64-v8a.apk"
+  mkdir -p dist/android
+  NOVELHUB_KEY_PASSWORD=$(security find-generic-password -s com.novelhub.android.release -a novelhub -w)
+  export NOVELHUB_KEY_PASSWORD
+  "$tools/apksigner" sign --ks "$HOME/.android/novelhub-signing/novelhub.p12" --ks-key-alias novelhub \
+    --ks-pass env:NOVELHUB_KEY_PASSWORD --v4-signing-enabled false --out "$apk" \
+    android/app/build/outputs/apk/release/app-release-unsigned.apk
+  unset NOVELHUB_KEY_PASSWORD
+  "$tools/apksigner" verify --print-certs "$apk"
+  "$tools/zipalign" -c -P 16 4 "$apk"
+  python3 android/verify-apk.py "$apk"
+)
+```
+
+### Windows 构建机
+
 PowerShell 7 下运行 `./android/sign.ps1`。默认读取用户目录下 .android/novelhub-signing/novelhub.p12，别名 novelhub，以及由 Windows DPAPI 保护的 password.dpapi。可用 -KeyDirectory 指定密钥目录，并通过 NOVELHUB_KEY_PASSWORD 环境变量传入密码。脚本检查签名、对齐、核心、规则与许可证，在 dist/android 写入 APK 和 SHA256SUMS.txt。不要提交密钥或密码。DPAPI 密文依赖当前 Windows 用户环境，迁移构建机前应单独安全备份密钥和密码。
 
 ## 发布应用与书源规则
 
 1. 修改 [version.properties](version.properties)。发布 APK 时递增 `versionCode`，修改 `versionName`。修改书源时递增 `rulesVersion`，只有解析协议不兼容时才更改 `rulesSchemaVersion`。番茄核心有独立版本。
-2. 在仓库根目录按上文构建并用原发布密钥签名。设置 `ANDROID_HOME` 指向 SDK，确保可执行 Build Tools 35.0.0 的 aapt2 和 apksigner。清单脚本校验签名是否有效，发布前还需将证书指纹与上一版正式包比对。
+2. 在仓库根目录按上文构建并用原发布密钥签名。设置 `ANDROID_HOME` 指向 SDK，确保可执行 Build Tools 35.0.0 的 aapt2 和 apksigner。清单脚本校验签名是否有效，发布前还需将证书指纹与上文 v1.2.0 的发布证书比对。
 3. 生成清单。以下命令将书源 URL 固定到已推送的提交，避免后续修改 main 导致摘要失效。
 
 ```powershell

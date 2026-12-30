@@ -1,8 +1,8 @@
 # NovelHub · 双源小说下载器
 
-[下载 Android 和 Windows 版本](https://github.com/LuckyZyw666/NovelHub/releases/latest) · [Android 使用、构建与签名说明](android/README.md)
+[下载 Android 版](https://github.com/LuckyZyw666/NovelHub/releases/latest) · [下载 Windows 版](https://github.com/LuckyZyw666/NovelHub/releases/tag/v1.1.0) · [Android 使用、构建与签名说明](android/README.md)
 
-v1.1.0 新增 Android 支持。安卓用户请选择 ARM64 APK，Windows 用户可选 MSI 安装包或 ZIP 绿色包。下文介绍 Windows 桌面版。
+Android v1.2.0 内测版支持应用内更新和书源热更新。**已安装 v1.1.0 的用户请先导出书籍，卸载旧版后再安装新版**，两版签名不同。卸载会清除应用私有数据。Windows 版可选 MSI 安装包或 ZIP 绿色包。下文介绍 Windows 桌面版。
 
 NovelHub 将两个已有的下载项目整合到同一个 Windows 桌面窗口中。顶部可以切换“番茄小说”和“其他小说”，切换时后台任务继续运行。两边分别管理书库、任务、历史和配置。
 
