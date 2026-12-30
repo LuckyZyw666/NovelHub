@@ -47,7 +47,8 @@ Test-WorkerScenario search '{/search=1}' $false
 Test-WorkerScenario preview '{/book=2}' $false
 Test-WorkerScenario strict '{/one=2, /three=1, /two=3}' $false
 Test-WorkerScenario partial '{/two=3}' $true
-foreach ($code in 403,404,429) {Test-WorkerScenario "http$code" '{/two=1}' $true}
+foreach ($code in 403,404) {Test-WorkerScenario "http$code" '{/two=1}' $true}
+Test-WorkerScenario http429 '{/two=3}' $true
 Test-WorkerScenario tls '{/two=3}' $true
 Test-WorkerScenario resume '{/two=1}' $true
 Get-ChildItem "$root\cache" -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc=[DateTime]::UtcNow.AddDays(-8) }
