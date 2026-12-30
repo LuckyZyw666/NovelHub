@@ -2,7 +2,11 @@
 
 支持 ARM64 手机，最低 Android 8.0（API 26），目标 API 35。需要支持现代 JavaScript 和 HTML dialog 的 Android System WebView。
 
-**从 v1.1.0 迁移**　v1.2.0 内测版启用新的发布签名。已装 [v1.1.0](https://github.com/LuckyZyw666/NovelHub/releases/tag/v1.1.0) 的用户，请先将书籍导出到应用外并确认可以打开，再卸载旧版、安装新版。卸载会清除应用私有书库、设置和历史记录。首次安装可直接使用新版 APK。后续在“设置 → 偏好设置 → 版本与更新”中检查更新。
+| 浅色模式 | 深色模式 |
+| :---: | :---: |
+| <img src="../assets/android-light.png" alt="NovelHub Android 浅色界面" width="280"> | <img src="../assets/android-dark.png" alt="NovelHub Android 深色界面" width="280"> |
+
+**从 v1.1.0 迁移**　自 v1.2.0 起启用新的发布签名，当前最新版本 [v2.0.0](https://github.com/LuckyZyw666/NovelHub/releases/tag/v2.0.0) 沿用该签名。已装 [v1.1.0](https://github.com/LuckyZyw666/NovelHub/releases/tag/v1.1.0) 的用户，请先将书籍导出到应用外并确认可以打开，再卸载旧版、安装新版。卸载会清除应用私有书库、设置和历史记录。已装 v1.2.x 的用户可直接覆盖或通过“设置 → 偏好设置 → 版本与更新”升级。首次安装可直接使用新版 APK。
 
 ## 构建
 
@@ -38,10 +42,12 @@ $env:GRADLE_USER_HOME = "$PWD\target\android\gradle-home"
 - [番茄 v2.5.3](https://github.com/zhongbai2333/Tomato-Novel-Downloader/tree/v2.5.3) 使用 reqwest 的 rustls-tls。默认下载上游 Android ARM64 可执行文件并检查 SHA-256、ELF 架构和 Android 加载器。可传入 `--file 文件路径` 使用离线副本。构建以原始字节打包到 lib/arm64-v8a/libtomatocore.so，安装后由 nativeLibraryDir 运行。
 - 启动时检查监听日志、匿名 401 和带认证头的状态响应。在 /api/login 换取 HttpOnly 会话 Cookie，WebView 可直接发送 POST。只允许 127.0.0.1 使用明文 HTTP。应用不向 JS 传递核心口令。
 - 自行编译需要 Rust、cargo-ndk、aarch64-linux-android 目标、NDK 和上游源码。执行 `python android/core.py --source ../Tomato-Novel-Downloader`。脚本在临时检出中禁用默认特性和桌面剪贴板、TTS，保留 official-api，需具备同级 Tomato-Novel-Official-API 私有依赖。加 `--public` 可以调用上游公开构建脚本，但无法使用番茄关键词搜索。签名脚本只接受固定哈希的官方版本。源码交叉编译路径尚未实测。
-- Gradle 从仓库根目录同步桥接、桌面脚本和插画，手机样式仅在 Android 加载。WebView 内禁止跳转到外部页面，HTTPS 链接交给系统浏览器。
+- Gradle 从仓库根目录同步桥接、桌面脚本和插画，手机样式仅在 Android 加载。双端采用暖粉中性 Bento 界面、波浪进度条、移动端胶囊导航与玻璃风格切换。WebView 内禁止跳转到外部页面，HTTPS 链接交给系统浏览器。
+- 内置阅读器（[ReaderActivity](app/src/main/java/com/novelhub/android/reader/ReaderActivity.kt)）支持在应用内阅读已下载的 EPUB（基于 foliate-js）和 TXT（基于 [TxtBookIndex](app/src/main/java/com/novelhub/android/reader/TxtBookIndex.kt)）书籍；提供素白、暖纸、护眼、浅蓝、羊皮、牛皮、墨灰、夜间 8 种背景，滑动、仿真、覆盖、无动画、滚动 5 种翻页模式，支持字号（14–28）、三档行距（紧凑 / 舒适 / 宽松）、章节目录搜索/定位/正倒序切换、阅读进度记忆、分享及外部阅读器打开兜底。
 - “其他小说”与 Windows 共用 [16 条书源规则](app/src/main/assets/rules/main.json)，包括 [so-novel v1.12.1](https://github.com/freeok/so-novel/tree/v1.12.1) 默认的 13 个书源，以及笔趣屋、速读谷、燃文小说网。[Kotlin 实现](other-engine/src/main/kotlin/com/novelhub/engine) 使用 OkHttp、Jsoup 和系统 JSON，按规则解析目录与章节，不调用桌面 JVM 或通用脚本引擎。HTTP 书源只尝试同域 HTTPS。站点不支持 HTTPS、跳转到其他域名或网页结构改变时可能无法使用。
-- 其他小说预览缓存目录，显示前 8 章与最后 4 章。下载支持范围选择、取消、重名编号、TXT 和 EPUB。章节失败后最多退避重试两次。正文缓存位于应用 cache/chapters，可由系统释放。重启后其他小说未完成任务需点击继续，恢复时会重新解析目录。
+- 其他小说预览缓存目录，显示前 8 章与最后 4 章。下载支持范围选择、取消、续传、缺章重试、重名编号、TXT 和 EPUB；并发与退避重试采用非阻塞调度，不占用空闲工作线程。正文缓存位于应用 cache/chapters，可由系统释放。重启后其他小说未完成任务需点击继续，恢复时会重新解析目录。
 - 书籍原件在应用私有目录。Android 10 及以上在任务结束后通过 MediaStore 复制成品到 Download/NovelHub/番茄小说 或 Download/NovelHub/其他小说。旧系统从应用书库打开或分享。Android 13 及以上首次启动下载时请求通知权限。拒绝后可在任务页查看进度。
+- 后台下载期间通过前台服务监控进度，并按需持有 CPU `WakeLock` 与 `WifiLock`（[DownloadLocks](app/src/main/java/com/novelhub/android/service/DownloadLocks.kt)）。设置页提供系统电池优化豁免状态检测与跳转引导，以及下载日志查看、分享和导出（`Download/NovelHub/日志/`）。
 
 ## 本地签名
 
@@ -120,4 +126,4 @@ python android/smoke-core.py
 - 在两份同签名、含更新功能的 Release 包间测试升级。先拒绝再授予未知来源安装权限，检查返回后继续安装、下载任务中断提醒、浏览器兜底及取消下载清理。
 - 核对升级后书库、历史和设置是否保留，冷启动时检查旧 APK 清理。模拟断网、损坏的规则、同版本重下及新版 APK 自带较新规则的回退行为。
 
-APK 内的 assets/licenses 包含 [Tomato MIT](../licenses/Tomato-MIT.txt)、[AGPL-3.0](../licenses/AGPL-3.0.txt)、so-novel 免责声明及修改源码链接。公开分发时应同时提供与该构建匹配的源码。
+APK 内的 assets/licenses 包含 [Tomato MIT](../licenses/Tomato-MIT.txt)、[foliate-js MIT](../licenses/foliate-js-MIT.txt)、[AGPL-3.0](../licenses/AGPL-3.0.txt)、so-novel 免责声明及修改源码链接。公开分发时应同时提供与该构建匹配的源码。

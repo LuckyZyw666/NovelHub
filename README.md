@@ -2,13 +2,27 @@
 
 [下载 Android 版](https://github.com/LuckyZyw666/NovelHub/releases/latest) · [下载 Windows 版](https://github.com/LuckyZyw666/NovelHub/releases/tag/v1.1.0) · [Android 使用、构建与签名说明](android/README.md)
 
-Android v1.2.0 内测版支持应用内更新和书源热更新。**已安装 v1.1.0 的用户请先导出书籍，卸载旧版后再安装新版**，两版签名不同。卸载会清除应用私有数据。Windows 版可选 MSI 安装包或 ZIP 绿色包。下文介绍 Windows 桌面版。
+Android 最新版为 [v2.0.0](https://github.com/LuckyZyw666/NovelHub/releases/tag/v2.0.0)，已内置 EPUB/TXT 阅读器并支持应用内更新、书源热更新和后台下载诊断。**从 v1.1.0 升级的用户请先导出书籍，卸载旧版后再安装新版**（v1.2.0 起更换了发布签名，卸载会清除应用私有数据；已安装 v1.2.x 的用户可直接覆盖或在应用内更新）。Windows 版当前发布页为 v1.1.0，可选 MSI 安装包或 ZIP 绿色包。
 
-NovelHub 将两个已有的下载项目整合到同一个 Windows 桌面窗口中。顶部可以切换“番茄小说”和“其他小说”，切换时后台任务继续运行。两边分别管理书库、任务、历史和配置。
+NovelHub 将两个已有的下载项目整合到同一个桌面窗口和 Android 应用中。顶部可以切换“番茄小说”和“其他小说”，切换时后台任务继续运行，两边分别管理书库、任务、历史和配置。双端前端统一采用暖粉中性 Bento 界面，支持在「通透玻璃」和「凝练磨砂」间切换风格（桌面端自动保存偏好）。
 
 ![NovelHub 搜索界面](assets/search.png)
 
 按 `Ctrl+K` 回到当前书源的搜索框。点击首页封面会搜索对应书名，实际版本取决于书源。每个书源独立保留本次会话最近的 4 个短关键词，退出后清空。首页[插画](assets/illustrations.md)随程序内置。
+
+## Android 版亮点（v2.0.0）
+
+| 浅色模式 | 深色模式 |
+| :---: | :---: |
+| <img src="assets/android-light.png" alt="NovelHub Android 浅色界面" width="280"> | <img src="assets/android-dark.png" alt="NovelHub Android 深色界面" width="280"> |
+
+- **内置阅读器**：支持在应用内直接阅读已下载的 EPUB（基于 foliate-js）和 TXT 书籍；提供素白、暖纸、护眼、浅蓝、羊皮、牛皮、墨灰、夜间 8 种背景，滑动、仿真、覆盖、无动画、滚动 5 种翻页模式，以及字号（14–28）、三档行距（紧凑 / 舒适 / 宽松）、章节目录搜索/定位/正倒序切换、阅读进度记忆、分享和外部阅读器打开兜底。
+- **界面与交互**：暖粉中性 Bento 界面、波浪进度条、移动端胶囊导航，支持玻璃风格切换与浅色/深色主题。
+- **下载速度与续传**：优化其他小说并发与非阻塞重试调度，支持任务续传和缺章重试；后台下载时持有 CPU 与 Wi-Fi 锁并监控任务状态，设置页提供系统电池优化状态检测与跳转引导。
+- **下载日志**：自动记录任务与系统事件，支持在“设置 → 运行状态 → 下载日志”中查看、分享，或导出到 `Download/NovelHub/日志/`。
+- **应用内更新与书源热更新**：默认读取官方 HTTPS 更新清单，支持镜像前缀回退、安装包签名校验以及书源规则在线更新与回退内置。
+
+更多构建、签名与发版细节见 [android/README.md](android/README.md)。
 
 ## 项目来源与致谢
 
@@ -18,8 +32,9 @@ NovelHub 将两个已有的下载项目整合到同一个 Windows 桌面窗口�
 | --- | --- | --- |
 | [zhongbai2333/Tomato-Novel-Downloader](https://github.com/zhongbai2333/Tomato-Novel-Downloader/tree/v2.5.3) | v2.5.3 的 Win64 发布程序、Web UI、图标 | [上游仓库 MIT 声明](licenses/Tomato-MIT.txt)，版权归 zhongbai2333。发布程序包含未公开的接口依赖 |
 | [freeok/so-novel](https://github.com/freeok/so-novel/tree/v1.12.1) | v1.12.1 的书源规则、搜索与解析组件、文件合并功能和配套 Java 运行时 | [AGPL-3.0](licenses/AGPL-3.0.txt) · [上游免责声明](licenses/so-novel-DISCLAIMER.md) |
+| [johnfactotum/foliate-js](https://github.com/johnfactotum/foliate-js) | Android 内置 EPUB 阅读引擎 | [MIT](licenses/foliate-js-MIT.txt)，版权归 John Factotum |
 
-本仓库新增 WinForms 与 WebView2 桌面窗口、来源切换、分源保存和任务管理，以及连接 so-novel 的 Java 适配程序。网页布局沿用番茄项目，通过桌面脚本扩展。两个上游下载核心均由构建脚本从原作者发布页获取，仓库不存放其二进制文件。
+本仓库新增 WinForms 与 WebView2 桌面窗口、Android 客户端与内置阅读器、来源切换、分源保存和任务管理，以及连接 so-novel 的 Java 适配程序。网页布局沿用番茄项目，通过桌面脚本和手机样式扩展。两个上游下载核心均由构建脚本从原作者发布页获取，仓库不存放其二进制文件。
 
 构建后双击 `dist/小说下载器/小说下载器.exe` 可启动应用。绿色包与 MSI 位于 dist 下。详细操作见[使用说明](使用说明.txt)。请仅下载你有权获取的内容。
 
@@ -49,6 +64,6 @@ Windows x64，PowerShell 7，.NET Framework 4.8、WebView2 和 JDK 21。按需�
 
 ## 许可文件
 
-构建产物随附番茄项目的 MIT 声明、[msedge-tts 许可](licenses/msedge-tts-LICENSE.txt) 和 WebView2 许可。SoNovel 目录保留原始 AGPL-3.0 许可、免责声明及对应版本的上游源码压缩包。[Java 适配程序](NovelWorker.java) 标注为 AGPL-3.0-or-later，源码一并提供。Java 运行时附有自身的 legal 和 NOTICE 文件。Windows 安装包和绿色包未做数字签名，Android 发布 APK 已签名。
+构建产物随附番茄项目的 MIT 声明、[msedge-tts 许可](licenses/msedge-tts-LICENSE.txt) 和 WebView2 许可。Android 包的 `assets/licenses` 另随附 [foliate-js MIT 许可](licenses/foliate-js-MIT.txt)。SoNovel 目录保留原始 AGPL-3.0 许可、免责声明及对应版本的上游源码压缩包。[Java 适配程序](NovelWorker.java) 标注为 AGPL-3.0-or-later，源码一并提供。Java 运行时附有自身的 legal 和 NOTICE 文件。Windows 安装包和绿色包未做数字签名，Android 发布 APK 已签名。
 
 各上游许可分别适用于对应组件。本仓库暂未为其余新增代码选择统一授权，公开分发前还需核对完整组合的授权范围和对应源码要求。
