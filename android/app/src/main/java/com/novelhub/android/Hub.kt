@@ -43,7 +43,10 @@ class Hub : Application() {
         OtherBooksEngine(rules.active.text,
             otherFolder, File(cacheDir, "chapters"), File(filesDir, "queue.json"),
             { message -> bridge?.emit(message) },
-            log = { id, line -> logs.jobEvent(id, line, "其他小说") }).also { engineRef = it }
+            log = { id, line ->
+                if (id == OtherBooksEngine.SEARCH_LOG_ID) logs.search(line)
+                else logs.jobEvent(id, line, "其他小说")
+            }).also { engineRef = it }
     }
 
     fun hasRunningOther(): Boolean = engineRef?.running() != null

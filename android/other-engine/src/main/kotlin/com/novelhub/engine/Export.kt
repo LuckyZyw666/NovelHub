@@ -16,19 +16,36 @@ import java.util.zip.ZipOutputStream
 internal data class Saved(val chapter: Chapter, val file: File)
 
 internal object Export {
-    fun write(output: File, format: String, title: String, author: String, items: List<Saved>) {
+    fun write(
+        output: File,
+        format: String,
+        title: String,
+        author: String,
+        items: List<Saved>,
+        transform: ((String) -> String)? = null
+    ) {
         require(items.isNotEmpty()) { "没有可导出的章节" }
+        val conv: (String) -> String = transform ?: { it }
         if (format == "txt") {
             BufferedWriter(OutputStreamWriter(BufferedOutputStream(output.outputStream(), 64 * 1024), Charsets.UTF_8), 64 * 1024).use { writer ->
-                writer.write(title)
+                writer.write(conv(title))
                 writer.write("\n")
-                writer.write(author)
+                writer.write(conv(author))
                 writer.write("\n")
                 items.forEach {
                     writer.write("\n")
-                    writer.write(it.chapter.title)
+                    writer.write(conv(it.chapter.title))
                     writer.write("\n")
-                    it.file.bufferedReader(Charsets.UTF_8, 16 * 1024).use { input -> input.copyTo(writer, 16 * 1024) }
+                    if (transform == null) {
+                        it.file.bufferedReader(Charsets.UTF_8, 16 * 1024).use { input -> input.copyTo(writer, 16 * 1024) }
+                    } else {
+                        it.file.bufferedReader(Charsets.UTF_8, 16 * 1024).useLines { lines ->
+                            lines.forEach { line ->
+                                writer.write(transform(line))
+                                writer.write("\n")
+                            }
+                        }
+                    }
                     writer.write("\n")
                 }
             }
@@ -53,8 +70,8 @@ internal object Export {
                 zip.closeEntry()
             }
             val bookId = "urn:uuid:${UUID.randomUUID()}"
-            val bookTitle = xml(title)
-            val bookAuthor = xml(author.ifBlank { "佚名" })
+            val bookTitle = xml(conv(title))
+            val bookAuthor = xml(conv(author).ifBlank { "佚名" })
             entry("META-INF/container.xml", """<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
                 <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
             val manifest = StringBuilder()
@@ -62,7 +79,7 @@ internal object Export {
             val nav = StringBuilder()
             val ncxNav = StringBuilder()
             items.forEachIndexed { i, item ->
-                val heading = xml(item.chapter.title)
+                val heading = xml(conv(item.chapter.title))
                 manifest.append("""<item id="c$i" href="c$i.xhtml" media-type="application/xhtml+xml"/>""")
                 spine.append("""<itemref idref="c$i"/>""")
                 nav.append("""<li><a href="c$i.xhtml">$heading</a></li>""")
@@ -74,7 +91,7 @@ internal object Export {
                         val trimmed = line.trim()
                         if (trimmed.isNotEmpty()) {
                             writer.write("<p>")
-                            writer.write(xml(trimmed))
+                            writer.write(xml(conv(trimmed)))
                             writer.write("</p>")
                         }
                     }

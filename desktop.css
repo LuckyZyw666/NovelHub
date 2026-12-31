@@ -28,6 +28,11 @@
   --bamboo-light: #e5f3ef;
   --bamboo-ring: rgba(26, 115, 96, 0.24);
   --on-bamboo: #ffffff;
+  --classic: #8f5b1f;
+  --classic-hover: #774a18;
+  --classic-light: #f8efe2;
+  --classic-ring: rgba(143, 91, 31, 0.24);
+  --on-classic: #ffffff;
   --success: #15803d;
   --warning: #92400e;
   --danger: #b91c1c;
@@ -45,9 +50,9 @@
   --shadow-lg: 0 22px 56px -14px rgba(48, 22, 22, 0.24);
   --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23584a49' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6.5 9.5 5.5 5.5 5.5-5.5'/%3E%3C/svg%3E");
-  --wave-fill: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='12' viewBox='0 0 24 12'%3E%3Cpath d='M-12 6 Q-6 11.4 0 6 Q6 0.6 12 6 T24 6 T36 6' fill='none' stroke='%23e8443f' stroke-width='3' stroke-linecap='butt'/%3E%3C/svg%3E");
-  --wave-fill-success: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='12' viewBox='0 0 24 12'%3E%3Cpath d='M-12 6 Q-6 11.4 0 6 Q6 0.6 12 6 T24 6 T36 6' fill='none' stroke='%2315803d' stroke-width='3' stroke-linecap='butt'/%3E%3C/svg%3E");
-  --wave-track: rgba(209, 52, 47, 0.18);
+  --progress-fill: #e8443f;
+  --progress-fill-success: #15803d;
+  --progress-track: rgba(209, 52, 47, 0.16);
   --seal-bg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath fill='%23e8443f' d='M50 3C57 3 61 10 68 12C75 14 82 10 87 15C92 20 88 27 90 34C92 41 97 45 97 52C97 59 91 63 89 70C87 77 90 84 85 89C80 94 73 90 66 92C59 94 55 98 48 98C41 98 37 92 30 90C23 88 16 91 11 86C6 81 10 74 8 67C6 60 2 56 2 49C2 42 8 38 10 31C12 24 9 17 14 12C19 7 26 11 33 9C40 7 43 3 50 3Z'/%3E%3C/svg%3E");
   --seal-bg-soft: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath fill='%23fcebea' d='M50 3C57 3 61 10 68 12C75 14 82 10 87 15C92 20 88 27 90 34C92 41 97 45 97 52C97 59 91 63 89 70C87 77 90 84 85 89C80 94 73 90 66 92C59 94 55 98 48 98C41 98 37 92 30 90C23 88 16 91 11 86C6 81 10 74 8 67C6 60 2 56 2 49C2 42 8 38 10 31C12 24 9 17 14 12C19 7 26 11 33 9C40 7 43 3 50 3Z'/%3E%3C/svg%3E");
   --brand-a: #d1342f;
@@ -162,6 +167,11 @@
   --bamboo-light: #1e3b33;
   --bamboo-ring: rgba(116, 217, 188, 0.28);
   --on-bamboo: #0d2f25;
+  --classic: #f0c078;
+  --classic-hover: #f5ce92;
+  --classic-light: #3d3020;
+  --classic-ring: rgba(240, 192, 120, 0.28);
+  --on-classic: #2f1e09;
   --success: #6ee7b7;
   --warning: #fcd34d;
   --danger: #fca5a5;
@@ -180,9 +190,9 @@
   --inner-highlight: inset 0 1px 0 rgba(255, 238, 235, 0.08);
   --wash: linear-gradient(94deg, rgba(28, 21, 21, 0.96) 0%, rgba(32, 24, 24, 0.86) 44%, rgba(32, 24, 24, 0.28) 80%, transparent 100%);
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23d4c7c6' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6.5 9.5 5.5 5.5 5.5-5.5'/%3E%3C/svg%3E");
-  --wave-fill: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='12' viewBox='0 0 24 12'%3E%3Cpath d='M-12 6 Q-6 11.4 0 6 Q6 0.6 12 6 T24 6 T36 6' fill='none' stroke='%23ff948a' stroke-width='3' stroke-linecap='butt'/%3E%3C/svg%3E");
-  --wave-fill-success: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='12' viewBox='0 0 24 12'%3E%3Cpath d='M-12 6 Q-6 11.4 0 6 Q6 0.6 12 6 T24 6 T36 6' fill='none' stroke='%236ee7b7' stroke-width='3' stroke-linecap='butt'/%3E%3C/svg%3E");
-  --wave-track: rgba(255, 148, 138, 0.24);
+  --progress-fill: #ff948a;
+  --progress-fill-success: #6ee7b7;
+  --progress-track: rgba(255, 148, 138, 0.22);
   --seal-bg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath fill='%23f2645d' d='M50 3C57 3 61 10 68 12C75 14 82 10 87 15C92 20 88 27 90 34C92 41 97 45 97 52C97 59 91 63 89 70C87 77 90 84 85 89C80 94 73 90 66 92C59 94 55 98 48 98C41 98 37 92 30 90C23 88 16 91 11 86C6 81 10 74 8 67C6 60 2 56 2 49C2 42 8 38 10 31C12 24 9 17 14 12C19 7 26 11 33 9C40 7 43 3 50 3Z'/%3E%3C/svg%3E");
   --seal-bg-soft: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath fill='%23472524' d='M50 3C57 3 61 10 68 12C75 14 82 10 87 15C92 20 88 27 90 34C92 41 97 45 97 52C97 59 91 63 89 70C87 77 90 84 85 89C80 94 73 90 66 92C59 94 55 98 48 98C41 98 37 92 30 90C23 88 16 91 11 86C6 81 10 74 8 67C6 60 2 56 2 49C2 42 8 38 10 31C12 24 9 17 14 12C19 7 26 11 33 9C40 7 43 3 50 3Z'/%3E%3C/svg%3E");
   --brand-a: #ff948a;
@@ -590,9 +600,15 @@ h2, h3, h4 { text-wrap: balance; scroll-margin-top: 16px; }
   color: var(--on-bamboo);
   box-shadow: 0 4px 12px -4px var(--bamboo-ring);
 }
+#sources #classics[aria-pressed="true"] {
+  background: var(--classic);
+  color: var(--on-classic);
+  box-shadow: 0 4px 12px -4px var(--classic-ring);
+}
 
 #tomato svg { color: var(--primary-vivid); }
 #others svg { color: var(--bamboo); }
+#classics svg { color: var(--classic); }
 #sources button[aria-pressed="true"] svg { color: currentColor; }
 
 #sources button span:not(:empty) {
@@ -609,6 +625,10 @@ h2, h3, h4 { text-wrap: balance; scroll-margin-top: 16px; }
 #sources #others span:not(:empty) {
   background: var(--bamboo-light);
   color: var(--bamboo);
+}
+#sources #classics span:not(:empty) {
+  background: var(--classic-light);
+  color: var(--classic);
 }
 #sources button[aria-pressed="true"] span:not(:empty) {
   background: rgba(255, 255, 255, 0.24);
@@ -1463,15 +1483,22 @@ body.other .main-content:has([data-page="search"]:not([hidden]) .recent:not([hid
   color: var(--bamboo);
   border: 0;
 }
+body.classic .sourceTag {
+  background: var(--classic-light);
+  color: var(--classic);
+}
 
 .badge.success { background: var(--success-bg); color: var(--success); }
 .badge.warning { background: var(--warning-bg); color: var(--warning); }
 .badge.danger { background: var(--danger-bg); color: var(--danger); }
 .badge.info { background: var(--info-bg); color: var(--info); }
 
+.toggle-line { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; min-height: 36px; }
 #sourceNames td { padding-block: 8px; }
 #sourceNames label, .file-actions { display: flex; align-items: center; gap: 9px; }
-#sourceNames label { min-height: 38px; cursor: pointer; }
+#sourceNames label { min-height: 38px; cursor: pointer; flex-wrap: wrap; }
+#sourceNames .source-tag { font-size: 11px; padding: 2px 7px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+#sourceNames .source-note { font-size: 12px; line-height: 1.45; margin: -2px 0 2px 26px; max-width: 34em; }
 #sourceNames .available { color: var(--success); font-weight: 600; }
 #sourceNames td:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 #sourceTotal, .libraryTools select { margin-right: auto; }
@@ -1542,27 +1569,19 @@ p.otherPath {
   font-size: 12.5px;
 }
 
-/* ===== Material 3 Expressive Wavy Progress Bars ===== */
+/* ===== Straight Progress Bars ===== */
 .progressTrack {
-  height: 12px;
-  background: transparent;
-  background-image: linear-gradient(to right, var(--wave-track) 0%, var(--wave-track) 100%);
-  background-size: 100% 3.5px;
-  background-repeat: no-repeat;
-  background-position: center;
+  height: 6px;
+  background: var(--progress-track);
   border-radius: 99px;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .progressFill {
-  height: 12px;
-  transition: none;
-  background-color: var(--surface);
-  background-image: var(--wave-fill);
-  background-size: 24px 12px;
-  background-repeat: repeat-x;
-  background-position: left center;
-  border-radius: 0;
+  height: 100%;
+  transition: width 0.2s var(--ease-out);
+  background: var(--progress-fill);
+  border-radius: 99px;
 }
 
 .job-row.state-running {
@@ -1642,9 +1661,10 @@ p.otherPath {
   flex: 1;
   width: 100%;
   margin: 0;
-  height: 12px;
+  height: 6px;
   border: 0;
-  background: transparent;
+  background: var(--progress-track);
+  border-radius: 99px;
   appearance: none;
   -webkit-appearance: none;
   overflow: hidden;
@@ -1652,40 +1672,22 @@ p.otherPath {
 
 .soJob progress::-webkit-progress-bar,
 #hubUpdate progress::-webkit-progress-bar {
-  background:
-    radial-gradient(circle, var(--primary-vivid) 2px, transparent 2.5px) right 0 center / 8px 8px no-repeat,
-    linear-gradient(
-      to right,
-      transparent 0%,
-      transparent calc(var(--pct, 0%) + 6px),
-      var(--wave-track) calc(var(--pct, 0%) + 6px),
-      var(--wave-track) calc(100% - 10px),
-      transparent calc(100% - 10px)
-    ) center / 100% 3.5px no-repeat;
+  background: var(--progress-track);
   border-radius: 99px;
 }
 
 .soJob progress.is-empty::-webkit-progress-bar,
-#hubUpdate progress.is-empty::-webkit-progress-bar {
-  background:
-    radial-gradient(circle, var(--primary-vivid) 2px, transparent 2.5px) right 0 center / 8px 8px no-repeat,
-    linear-gradient(
-      to right,
-      var(--wave-track) 0%,
-      var(--wave-track) calc(100% - 10px),
-      transparent calc(100% - 10px)
-    ) center / 100% 3.5px no-repeat;
-}
-
+#hubUpdate progress.is-empty::-webkit-progress-bar,
 .soJob progress.is-complete::-webkit-progress-bar,
 #hubUpdate progress.is-complete::-webkit-progress-bar {
-  background: transparent;
+  background: var(--progress-track);
 }
 
 .soJob progress::-webkit-progress-value,
 #hubUpdate progress::-webkit-progress-value {
-  background: var(--wave-fill) left center / 24px 12px repeat-x;
-  border-radius: 0;
+  background: var(--progress-fill);
+  border-radius: 99px;
+  transition: width 0.2s var(--ease-out);
 }
 
 .soJob .jobProgress {

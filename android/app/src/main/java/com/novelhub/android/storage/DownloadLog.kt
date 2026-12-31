@@ -88,7 +88,7 @@ class DownloadLog(private val context: Context) {
         if (files.size <= MAX_FILES) return
         val activePaths = jobFiles.values.map { it.path }.toSet()
         files.drop(MAX_FILES).forEach { file ->
-            if (file.path !in activePaths && file.name != "system.log") file.delete()
+            if (file.path !in activePaths && file.name != "system.log" && file.name != "search.log") file.delete()
         }
     }
 
@@ -146,6 +146,11 @@ class DownloadLog(private val context: Context) {
         if (jobFiles.isNotEmpty()) {
             jobFiles.values.distinct().forEach { appendTo(it, "[环境] $line") }
         }
+    }
+
+    fun search(line: String) {
+        val file = File(ensureDir(), "search.log")
+        appendTo(file, line) { deviceHeader("搜索 / 预览 / 测活", "搜索与测活日志") }
     }
 
     fun list(): JSONArray {

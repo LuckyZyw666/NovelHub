@@ -141,6 +141,10 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            message.startsWith("logs:search:") -> {
+                val line = message.removePrefix("logs:search:").trim()
+                if (line.isNotEmpty()) hub.commands.execute { hub.logs.search(line) }
+            }
             message.startsWith("logs:share:") -> {
                 val name = message.removePrefix("logs:share:")
                 runCatching { hub.logs.share(this, name) }
@@ -187,6 +191,24 @@ class MainActivity : Activity() {
                 "read" -> runCatching {
                     ReaderActivity.open(this, body.optBoolean("tomato"), body.getString("query"))
                 }.onFailure { Toast.makeText(this, "无法打开内置阅读器", Toast.LENGTH_SHORT).show() }
+                "convert" -> {
+                    val fileName = body.getString("query")
+                    hub.commands.execute {
+                        val res = runCatching {
+                            val out = hub.engine.convertLibraryFile(fileName)
+                            BookStore.publishFile(this, hub.otherFolder, out)
+                            out
+                        }
+                        runOnUiThread {
+                            res.onSuccess { out ->
+                                Toast.makeText(this, "已转为简体：${out.name}", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(this, "转换失败：${err.message ?: "请检查文件"}", Toast.LENGTH_SHORT).show()
+                            }
+                            hub.dispatch("""{"action":"library"}""")
+                        }
+                    }
+                }
                 "open", "share" -> runCatching {
                     BookStore.open(this, if (body.optBoolean("tomato")) core.books else hub.otherFolder,
                         body.getString("query"), action == "share")

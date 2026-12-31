@@ -42,12 +42,19 @@ internal fun validateRules(jsonText: String, http: OkHttpClient = Source.client(
     }
 }
 
-class OtherBooksEngine(
+class OtherBooksEngine internal constructor(
     rules: String, private val folder: File, private val cache: File, private val stateFile: File,
-    private val emit: (JSONObject) -> Unit, private val http: OkHttpClient = Source.client(),
-    private val log: (String, String) -> Unit = { _, _ -> }
+    private val emit: (JSONObject) -> Unit, private val http: OkHttpClient,
+    private val log: (String, String) -> Unit,
+    private val classicSources: List<BookSource>
 ) : AutoCloseable {
+    constructor(
+        rules: String, folder: File, cache: File, stateFile: File,
+        emit: (JSONObject) -> Unit, http: OkHttpClient = Source.client(),
+        log: (String, String) -> Unit = { _, _ -> }
+    ) : this(rules, folder, cache, stateFile, emit, http, log, WikisourceSource.defaults(http))
     companion object {
+        const val SEARCH_LOG_ID = "search"
         fun validateRulesText(text: String): Int = validateRules(text).size
 
         private const val CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000
@@ -56,6 +63,8 @@ class OtherBooksEngine(
         private const val MAX_CACHE_BYTES = 128L * 1024 * 1024
         private val CHECK_NS = TimeUnit.SECONDS.toNanos(6)
         private val SOURCE_CHECK_NS = TimeUnit.SECONDS.toNanos(12)
+        private val CLASSIC_CHECK_NS = TimeUnit.SECONDS.toNanos(14)
+        private val CLASSIC_SOURCE_CHECK_NS = TimeUnit.SECONDS.toNanos(25)
         private const val MAX_ACTIVE_BOOKS = 2
         private const val AIMD_RAMP_STREAK = 12
         private val HEX_DIR = Regex("^[a-f0-9]{64}$")
@@ -85,9 +94,19 @@ class OtherBooksEngine(
     private val jobs = mutableListOf<JSONObject>()
     private val history = mutableListOf<JSONObject>()
     private val disabled = mutableSetOf<String>()
+    private val enabled = mutableSetOf<String>()
+    private val classicDisabled = mutableSetOf<String>()
+
+    private fun isSourceEnabled(source: BookSource): Boolean =
+        source.url !in disabled && (source.defaultEnabled || source.url in enabled)
+
+    private fun effectiveDisabledUrls(): Set<String> =
+        sources.filterNot(::isSourceEnabled).mapTo(linkedSetOf()) { it.url }
     private var format = "epub"
+    private var toSimplified = false
     @Volatile private var lookup = 0
     @Volatile private var probing = false
+    @Volatile private var probingClassic = false
     @Volatile private var loaded = false
 
     fun consumeCompletedFiles(): List<File> {
@@ -142,7 +161,7 @@ class OtherBooksEngine(
         val data = JSONObject(file.readText())
         val url = data.getString("url")
         if (url != expectedUrl) return null
-        val source = sources.firstOrNull { it.owns(url) } ?: return null
+        val source = (sources + classicSources).firstOrNull { it.owns(url) } ?: return null
         val arr = data.getJSONArray("chapters")
         val chapters = (0 until arr.length()).map {
             val row = arr.getJSONObject(it)
@@ -202,6 +221,7 @@ class OtherBooksEngine(
             try {
                 val state = JSONObject(stateFile.readText())
                 state.optString("format").takeIf { it == "txt" || it == "epub" }?.let { format = it }
+                toSimplified = state.optBoolean("toSimplified", false)
                 state.optJSONArray("history")?.let { arr ->
                     for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { history.add(it) }
                 }
@@ -222,11 +242,20 @@ class OtherBooksEngine(
                 state.optJSONArray("disabled")?.let { list ->
                     for (i in 0 until list.length()) list.optString(i).takeIf { it.isNotBlank() }?.let { disabled.add(it) }
                 }
+                state.optJSONArray("enabled")?.let { list ->
+                    for (i in 0 until list.length()) list.optString(i).takeIf { it.isNotBlank() }?.let { enabled.add(it) }
+                }
+                state.optJSONArray("classicDisabled")?.let { list ->
+                    for (i in 0 until list.length()) list.optString(i).takeIf { it.isNotBlank() }?.let { classicDisabled.add(it) }
+                }
             } catch (_: Exception) {
                 format = "epub"
+                toSimplified = false
                 history.clear()
                 jobs.clear()
                 disabled.clear()
+                enabled.clear()
+                classicDisabled.clear()
                 runCatching {
                     moveAtomic(stateFile, File(stateFile.path + ".bak"))
                 }.onFailure {
@@ -236,6 +265,8 @@ class OtherBooksEngine(
             }
         }
         disabled.retainAll(sources.map { it.url }.toSet())
+        enabled.retainAll(sources.filterNot { it.defaultEnabled }.map { it.url }.toSet())
+        classicDisabled.retainAll(classicSources.map { it.url }.toSet())
         // A previous process may have left temporary search snapshots behind.
         searchSnapshots.listFiles()?.filter { JOB_ID.matches(it.name.substringBefore('.')) }?.forEach { it.delete() }
         loaded = true
@@ -251,8 +282,17 @@ class OtherBooksEngine(
         (jobs.firstOrNull { it.optString("state") == "running" } ?: jobs.firstOrNull(::active))
             ?.let { JSONObject(it.toString()) }
 
+    fun convertLibraryFile(relative: String): File {
+        val baseDir = folder.canonicalFile
+        val src = File(baseDir, relative).canonicalFile
+        require(src.path.startsWith(baseDir.path + File.separator) && src.isFile) { "文件不存在" }
+        return ZhConverter.convertFileToSimplified(src, baseDir)
+    }
+
     @Synchronized private fun publish(save: Boolean = true) {
-        val state = json("format" to format, "disabled" to JSONArray(disabled), "jobs" to JSONArray(jobs),
+        val state = json("format" to format, "toSimplified" to toSimplified, "disabled" to JSONArray(disabled),
+            "enabled" to JSONArray(enabled),
+            "classicDisabled" to JSONArray(classicDisabled), "jobs" to JSONArray(jobs),
             "history" to JSONArray(history), "folder" to "其他小说", "busy" to jobs.any(::active))
         if (save) {
             val tmp = File(stateFile.path + ".tmp")
@@ -263,7 +303,7 @@ class OtherBooksEngine(
                 tmp.delete()
             }
         }
-        send("state", JSONObject(state.toString()))
+        send("state", JSONObject(state.toString()).put("disabled", JSONArray(effectiveDisabledUrls())))
     }
 
     private fun enqueueBook(task: JSONObject, preview: Book?) {
@@ -293,11 +333,26 @@ class OtherBooksEngine(
         while (deferred.isNotEmpty()) queuedBooks.addFirst(deferred.removeLast())
     }
 
-    private fun stopLookup() {
+    private fun searchLog(line: String) = log(SEARCH_LOG_ID, line)
+
+    private fun detailReason(e: Throwable): String {
+        val base = errorReason(e)
+        val root = generateSequence(e) { it.cause }.lastOrNull()
+        if (root == null || root === e) return base
+        val detail = listOfNotNull(
+            root.javaClass.simpleName.takeIf { it.isNotBlank() },
+            root.message?.takeIf { it.isNotBlank() && it != base }
+        ).joinToString(": ")
+        return if (detail.isNotBlank() && detail != base) "$base ($detail)" else base
+    }
+
+    private fun stopLookup(reason: String? = null) {
+        val hadActive = queries.isNotEmpty()
         lookup++
         queries.forEach { it.cancel(true) }
         queries.clear()
         http.dispatcher.runningCalls().filter { it.request().tag() is Int }.forEach { it.cancel() }
+        if (reason != null && hadActive) searchLog(reason)
     }
 
     private fun clearSearch() {
@@ -306,27 +361,53 @@ class OtherBooksEngine(
         previews.clear()
     }
 
-    private fun search(query: String, seq: Int) {
-        stopLookup()
+    private fun search(query: String, seq: Int, catalog: String = "other") {
+        stopLookup("搜索被新查询替代")
         clearSearch()
         val token = lookup
-        val selected = sources.filter { it.url !in disabled }
-        require(query.isNotBlank() && selected.isNotEmpty()) { "请输入关键词并启用书源" }
+        val isClassic = catalog == "classic"
+        val catalogLabel = if (isClassic) "经典公版" else "其他小说"
+        val selected = if (isClassic) {
+            classicSources.filter { it.url !in classicDisabled }
+        } else {
+            sources.filter(::isSourceEnabled)
+        }
+        require(query.isNotBlank() && selected.isNotEmpty()) {
+            if (isClassic) "请输入关键词并启用公版书源" else "请输入关键词并启用书源"
+        }
+        val searchStartNs = System.nanoTime()
+        val failedSources = AtomicInteger(0)
+        val verifiedTotal = AtomicInteger(0)
+        searchLog("搜索开始 分类=$catalogLabel 关键词=「$query」 启用书源=${selected.size}")
         var count = 0
         selected.forEach { source ->
             queries.add(pool.submit {
-                val batch = json("source" to source.name, "total" to selected.size, "items" to JSONArray())
+                val srcStartNs = System.nanoTime()
+                val batch = json("source" to source.name, "catalog" to catalog, "total" to selected.size, "items" to JSONArray())
                 val rows = try { source.search(query, token) } catch (e: Exception) {
+                    val elapsedMs = (System.nanoTime() - srcStartNs) / 1_000_000L
+                    val reason = detailReason(e)
+                    failedSources.incrementAndGet()
+                    searchLog("搜索[${source.name}] 失败 耗时=${elapsedMs}ms 原因=$reason")
                     batch.put("issue", e.message ?: "请求失败")
                     emptyList()
+                }
+                if (!batch.has("issue")) {
+                    val elapsedMs = (System.nanoTime() - srcStartNs) / 1_000_000L
+                    searchLog("搜索[${source.name}] 候选=${rows.size} 耗时=${elapsedMs}ms${if (rows.isNotEmpty()) " 校验目录中" else ""}")
                 }
                 fun report(row: JSONObject?) = synchronized(this) {
                     if (lookup == token) {
                         if (row == null) {
                             send("results", batch.put("checked", ++count), seq)
-                            if (count == selected.size) send("searched", count, seq)
+                            if (count == selected.size) {
+                                val totalMs = (System.nanoTime() - searchStartNs) / 1_000_000L
+                                searchLog("搜索完成 分类=$catalogLabel 关键词=「$query」 源=$count/${selected.size} 可预览=${verifiedTotal.get()} 失败源=${failedSources.get()} 总耗时=${totalMs}ms")
+                                send("searched", count, seq)
+                            }
                         } else {
-                            send("results", json("source" to source.name, "total" to selected.size,
+                            verifiedTotal.incrementAndGet()
+                            send("results", json("source" to source.name, "catalog" to catalog, "total" to selected.size,
                                 "checked" to count, "items" to JSONArray(listOf(row))), seq)
                         }
                     }
@@ -343,9 +424,15 @@ class OtherBooksEngine(
     }
 
     // Serialize requests to each site without blocking searches on other sites.
-    private fun checkEditions(source: Source, query: String, rows: List<JSONObject>, token: Int,
+    private fun checkEditions(source: BookSource, query: String, rows: List<JSONObject>, token: Int,
                               batch: JSONObject, report: (JSONObject) -> Unit) {
-        val until = System.nanoTime() + SOURCE_CHECK_NS
+        val isClassic = source is WikisourceSource
+        val perEditionNs = TimeUnit.MILLISECONDS.toNanos(source.checkTimeoutMs)
+        val sourceBudgetNs = maxOf(
+            if (isClassic) CLASSIC_SOURCE_CHECK_NS else SOURCE_CHECK_NS,
+            perEditionNs * 2L
+        )
+        val until = System.nanoTime() + sourceBudgetNs
         val ordered = rows.sortedByDescending {
             it.optString("bookName").equals(query, true) || it.optString("author").equals(query, true)
         }
@@ -354,14 +441,20 @@ class OtherBooksEngine(
             if (lookup != token || Thread.currentThread().isInterrupted) return
             val now = System.nanoTime()
             if (now - until >= 0) {
-                batch.put("skipped", rows.size - index)
+                val left = rows.size - index
+                batch.put("skipped", left)
+                searchLog("校验[${source.name}] 超出单源时限(${sourceBudgetNs / 1_000_000L}ms)，跳过剩余 $left 个候选")
                 break
             }
-            val deadline = now + minOf(CHECK_NS, until - now)
+            val deadline = now + minOf(perEditionNs, until - now)
             val url = row.getString("url")
+            val checkStartNs = System.nanoTime()
             val result = try {
                 source.preview(url, token, row, deadline)
             } catch (e: Exception) {
+                val elapsedMs = (System.nanoTime() - checkStartNs) / 1_000_000L
+                val reason = detailReason(e)
+                searchLog("校验[${source.name}] 失败 耗时=${elapsedMs}ms 原因=$reason url=$url")
                 if (e is SourceHttpException && e.code == 429) {
                     rejected++
                     batch.put("issue", e.message).put("skipped", rows.size - index - 1)
@@ -369,10 +462,15 @@ class OtherBooksEngine(
                 }
                 null
             }
+            val checkElapsedMs = (System.nanoTime() - checkStartNs) / 1_000_000L
             if (result == null || System.nanoTime() - deadline >= 0) {
+                if (result != null) {
+                    searchLog("校验[${source.name}] 超时(${perEditionNs / 1_000_000L}ms) 耗时=${checkElapsedMs}ms url=$url")
+                }
                 rejected++
                 continue
             }
+            searchLog("校验[${source.name}] 通过 《${result.title}》(${result.chapters.size}章) 耗时=${checkElapsedMs}ms url=$url")
             // Keep large tables of contents off the heap and separate from queued downloads.
             val id = UUID.randomUUID().toString()
             saveSnapshot(id, result, searchSnapshots)
@@ -392,55 +490,94 @@ class OtherBooksEngine(
         previews[url]?.let { return it }
         val edition = editions[url]
         if (edition != null) loadSnapshot(edition.id, url, searchSnapshots)?.let { return it }
-        val source = sources.firstOrNull { it.owns(url) } ?: error("不支持该书源地址")
+        val source = (sources + classicSources).firstOrNull { it.owns(url) } ?: error("不支持该书源地址")
+        val checkNs = TimeUnit.MILLISECONDS.toNanos(source.checkTimeoutMs)
         return source.preview(url, key, edition?.hint,
-            if (edition != null && key is Int) System.nanoTime() + CHECK_NS else null)
+            if (edition != null && key is Int) System.nanoTime() + checkNs else null)
     }
 
     private fun preview(url: String, seq: Int) {
-        stopLookup()
+        stopLookup("预览前取消上一查询")
         val token = lookup
+        val cached = previews.containsKey(url) || editions.containsKey(url)
+        val matchedSource = (sources + classicSources).firstOrNull { it.owns(url) }?.name ?: "未知"
+        searchLog("预览开始 来源=$matchedSource 缓存命中=$cached url=$url")
+        val startNs = System.nanoTime()
         queries.add(pool.submit {
             try {
                 val result = book(url, token)
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
                 synchronized(this) {
                     if (token == lookup) {
                         if (previews.size >= 8) previews.clear()
                         previews[url] = result
                         val chapters = result.chapters
+                        searchLog("预览完成 《${result.title}》 来源=${result.source.name} 作者=${result.author.ifBlank { "未知" }} 章数=${chapters.size} 耗时=${elapsedMs}ms")
                         send("preview", json("title" to result.title, "author" to result.author,
                             "url" to url, "intro" to result.intro, "source" to result.source.name,
+                            "catalog" to if (result.source is WikisourceSource) "classic" else "other",
                             "count" to chapters.size, "titles" to JSONArray(chapters.take(8).map { it.title }),
                             "latest" to JSONArray(chapters.takeLast(4).map { it.title })), seq)
                     }
                 }
             } catch (e: Exception) {
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                searchLog("预览失败 来源=$matchedSource 耗时=${elapsedMs}ms 原因=${detailReason(e)} url=$url")
                 if (token == lookup) send("error", e.message ?: "预览失败", seq)
             }
         })
     }
 
-    private fun probe() {
-        if (probing) return
-        probing = true
+    private fun probe(catalog: String = "other") {
+        val isClassic = catalog == "classic"
+        if (isClassic) {
+            if (probingClassic) return
+            probingClassic = true
+        } else {
+            if (probing) return
+            probing = true
+        }
         var count = 0
-        val selected = sources
+        val reachable = AtomicInteger(0)
+        val selected: List<BookSource> = if (isClassic) classicSources else sources
+        val resultType = if (isClassic) "classicProbeResult" else "probeResult"
+        val doneType = if (isClassic) "classicProbeDone" else "probeDone"
+        val label = if (isClassic) "经典公版" else "其他小说"
+        searchLog("测活开始 分类=$label 数量=${selected.size}")
         selected.forEach { source ->
             pool.submit {
                 val start = System.nanoTime()
                 val result = runCatching { source.probe() }
+                val ms = (System.nanoTime() - start) / 1_000_000L
+                if (result.isSuccess) {
+                    reachable.incrementAndGet()
+                    searchLog("测活[${source.name}] 可达 耗时=${ms}ms ${source.url}")
+                } else {
+                    val err = result.exceptionOrNull()!!
+                    searchLog("测活[${source.name}] 失败 耗时=${ms}ms 原因=${detailReason(err)} ${source.url}")
+                }
                 synchronized(this) {
-                    send("probeResult", json("url" to source.url, "ok" to result.isSuccess,
+                    send(resultType, json("url" to source.url, "ok" to result.isSuccess,
                         "status" to (result.exceptionOrNull()?.message ?: "可访问"),
-                        "ms" to (System.nanoTime() - start) / 1_000_000L))
-                    if (++count == selected.size) { probing = false; send("probeDone", count) }
+                        "ms" to ms))
+                    if (++count == selected.size) {
+                        if (isClassic) probingClassic = false else probing = false
+                        searchLog("测活完成 分类=$label 可达=${reachable.get()}/${selected.size}")
+                        send(doneType, count)
+                    }
                 }
             }
         }
     }
 
     private fun sendSources() =
-        send("sources", JSONArray(sources.map { json("name" to it.name, "url" to it.url) }))
+        send("sources", JSONArray(sources.map {
+            json("name" to it.name, "url" to it.url,
+                "defaultEnabled" to it.defaultEnabled, "tag" to it.tag, "note" to it.note)
+        }))
+
+    private fun sendClassicSources() =
+        send("classicSources", JSONArray(classicSources.map { json("name" to it.name, "url" to it.url) }))
 
     @Synchronized fun reloadRules(rulesText: String): Int {
         val next = validateRules(rulesText, http)
@@ -449,6 +586,7 @@ class OtherBooksEngine(
         clearSearch()
         sources = next
         disabled.retainAll(next.map { it.url }.toSet())
+        enabled.retainAll(next.filterNot { it.defaultEnabled }.map { it.url }.toSet())
         sendSources()
         publish(false)
         return next.size
@@ -463,22 +601,37 @@ class OtherBooksEngine(
             val job = jobs.find { it.getString("id") == id }
             when (m.getString("action")) {
                 "sources" -> sendSources()
+                "classicSources" -> sendClassicSources()
                 "state" -> publish(false)
-                "search" -> search(m.getString("query").trim(), seq)
+                "search" -> search(m.getString("query").trim(), seq, if (m.optString("catalog") == "classic") "classic" else "other")
                 "preview" -> preview(url, seq)
-                "stop" -> stopLookup()
-                "probe" -> probe()
+                "stop" -> stopLookup("搜索已停止")
+                "probe" -> probe(if (m.optString("catalog") == "classic") "classic" else "other")
                 "toggleSource" -> {
-                    require(sources.any { it.url == url })
-                    if (!disabled.add(url)) disabled.remove(url)
+                    val target = sources.firstOrNull { it.url == url } ?: throw IllegalArgumentException("未知书源")
+                    if (isSourceEnabled(target)) {
+                        enabled.remove(url)
+                        disabled.add(url)
+                    } else {
+                        disabled.remove(url)
+                        if (!target.defaultEnabled) enabled.add(url)
+                    }
+                    publish()
+                }
+                "toggleClassic" -> {
+                    require(classicSources.any { it.url == url })
+                    if (!classicDisabled.add(url)) classicDisabled.remove(url)
                     publish()
                 }
                 "format" -> { format = validFormat(m); publish() }
+                "toSimplified" -> { toSimplified = m.optBoolean("enabled"); publish() }
                 "library" -> send("library", JSONArray(folder.listFiles().orEmpty().filter {
-                    it.isFile && it.extension in listOf("txt", "epub")
+                    it.isFile && it.extension.lowercase() in listOf("txt", "epub")
                 }.sortedByDescending { it.lastModified() }.map {
-                    json("name" to it.name, "bytes" to it.length(), "time" to java.text.SimpleDateFormat(
-                        "yyyy-MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date(it.lastModified())))
+                    json("name" to it.name, "bytes" to it.length(),
+                        "traditional" to ZhConverter.isTraditionalFile(it),
+                        "time" to java.text.SimpleDateFormat(
+                            "yyyy-MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date(it.lastModified())))
                 }))
                 "download" -> {
                     val book = previews[url] ?: error("请重新预览")
@@ -486,8 +639,9 @@ class OtherBooksEngine(
                     val last = m.getInt("end")
                     require(first in 1..last && last <= book.chapters.size)
                     val taskId = UUID.randomUUID().toString()
+                    val taskCatalog = if (book.source is WikisourceSource || m.optString("catalog") == "classic") "classic" else "other"
                     val task = json("id" to taskId, "url" to url, "title" to book.title,
-                        "source" to book.source.name, "start" to first, "end" to last, "format" to validFormat(m),
+                        "source" to book.source.name, "catalog" to taskCatalog, "start" to first, "end" to last, "format" to validFormat(m),
                         "skipFailed" to m.optBoolean("skipFailed"), "done" to 0, "state" to "queued", "time" to now())
                     saveSnapshot(taskId, book)
                     jobs.add(task)
@@ -515,6 +669,7 @@ class OtherBooksEngine(
                         "url" to originUrl,
                         "title" to origin.getString("title"),
                         "source" to origin.getString("source"),
+                        "catalog" to origin.optString("catalog", "other"),
                         "start" to origin.getInt("start"),
                         "end" to origin.getInt("end"),
                         "format" to origin.getString("format"),
@@ -621,7 +776,7 @@ class OtherBooksEngine(
     private fun errorReason(e: Throwable): String =
         e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
 
-    private fun retryDelayMs(source: Source, e: Exception, attempt: Int): Long {
+    private fun retryDelayMs(source: BookSource, e: Exception, attempt: Int): Long {
         if (e is SourceHttpException && e.code == 429) {
             return e.retryAfterMs ?: (maxOf(1000L, source.retryMinIntervalMs) shl attempt.coerceAtMost(4)).coerceAtMost(15_000L)
         }
@@ -716,7 +871,7 @@ class OtherBooksEngine(
                                         } else if (isTimeout(e)) {
                                             effectiveLimit.updateAndGet { cur -> (cur - 1).coerceAtLeast(1) }
                                         }
-                                        log(id, "第 ${next.number} 章重试(${next.attempt + 1}/$maxRetries) 耗时=${elapsedMs}ms 延迟=${waitMs}ms 原因=${errorReason(e)} 并发=${prevLimit}->${effectiveLimit.get()}")
+                                        log(id, "第 ${next.number} 章重试(${next.attempt + 1}/$maxRetries) 耗时=${elapsedMs}ms 延迟=${waitMs}ms 原因=${detailReason(e)} 并发=${prevLimit}->${effectiveLimit.get()}")
                                         inFlight.decrementAndGet()
                                         releasedEarly = true
                                         try {
@@ -733,7 +888,7 @@ class OtherBooksEngine(
                                         dispatchReady()
                                     } else if (!finished.get()) {
                                         pageCaches.remove(next.number)
-                                        val reason = errorReason(e)
+                                        val reason = detailReason(e)
                                         val failedCount = synchronized(missing) {
                                             missing.add(next.number)
                                             missing.size
@@ -806,12 +961,16 @@ class OtherBooksEngine(
             missing.sort()
             val saved = (start..end).mapNotNull { savedByNumber[it] }
             val missingJson = JSONArray().apply { missing.forEach { put(it) } }
+            val convert = synchronized(this) { toSimplified }
+            val transform: ((String) -> String)? = if (convert) ZhConverter::toSimplified else null
+            val exportTitle = transform?.invoke(book.title) ?: book.title
+            val exportAuthor = transform?.invoke(book.author) ?: book.author
             val exportStartNs = System.nanoTime()
-            Export.write(temp, format, book.title, book.author, saved)
+            Export.write(temp, format, exportTitle, exportAuthor, saved, transform)
             val exportMs = (System.nanoTime() - exportStartNs) / 1_000_000L
             synchronized(this) {
                 ensureActive(id)
-                val base = book.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").take(60) +
+                val base = exportTitle.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_").take(60) +
                     (if (missing.isNotEmpty()) "（缺章）" else "")
                 var out = File(folder, "$base.$format")
                 var index = 1
@@ -834,7 +993,7 @@ class OtherBooksEngine(
                     task.put("state", "cancelled")
                     log(id, "任务已取消")
                 } else {
-                    val reason = errorReason(e)
+                    val reason = detailReason(e)
                     task.put("state", "failed").put("error", reason)
                     log(id, "任务失败 原因=$reason")
                     keepSnapshot = true

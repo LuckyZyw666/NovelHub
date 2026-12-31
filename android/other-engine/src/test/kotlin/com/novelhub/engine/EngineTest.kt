@@ -740,5 +740,118 @@ class EngineTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun logsSearchCheckPreviewAndProbeDiagnostics() {
+        val dir = Files.createTempDirectory("novelhub-search-log").toFile()
+        try {
+            val rules = """[{"name":"慢源","url":"https://slow.example/",
+                "crawl":{"checkTimeout":15},
+                "search":{"url":"https://slow.example/s?q=%s","result":"article","bookName":"a"},
+                "book":{},"toc":{"item":"li a"}}]"""
+            val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val client = Source.client().newBuilder().addInterceptor { chain ->
+                val req = chain.request()
+                when (req.url.encodedPath) {
+                    "/s" -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("<article><a href='/ok'>好书</a></article><article><a href='/boom'>慢书</a></article>".toResponseBody()).build()
+                    "/ok" -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("<h1>好书</h1><li><a href='/c1'>第1章</a></li>".toResponseBody()).build()
+                    "/boom" -> throw java.net.SocketTimeoutException("read timed out")
+                    else -> Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("ok".toResponseBody()).build()
+                }
+            }.build()
+            val events = LinkedBlockingQueue<JSONObject>()
+            OtherBooksEngine(rules, dir.resolve("books"), dir.resolve("cache"), dir.resolve("q.json"),
+                { events.offer(it) }, client, { id, line -> if (id == OtherBooksEngine.SEARCH_LOG_ID) logs.add(line) }).use { e ->
+                e.handle(json("action" to "search", "query" to "如果宅", "seq" to 1))
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+                while (System.nanoTime() < deadline) {
+                    val ev = events.poll(5, TimeUnit.SECONDS) ?: break
+                    if (ev.getString("type") == "searched") break
+                }
+                e.handle(json("action" to "preview", "url" to "https://slow.example/ok", "seq" to 2))
+                events.poll(5, TimeUnit.SECONDS)
+                e.handle(json("action" to "probe"))
+                val d2 = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (System.nanoTime() < d2) {
+                    val ev = events.poll(5, TimeUnit.SECONDS) ?: break
+                    if (ev.getString("type") == "probeDone") break
+                }
+                val joined = logs.joinToString("\n")
+                assertTrue("missing search start:\n$joined", joined.contains("搜索开始") && joined.contains("如果宅"))
+                assertTrue("missing candidate count:\n$joined", joined.contains("候选=2"))
+                assertTrue("missing check pass:\n$joined", joined.contains("校验[慢源] 通过 《好书》(1章)"))
+                assertTrue("missing check timeout root cause:\n$joined", joined.contains("校验[慢源] 失败") && joined.contains("SocketTimeoutException: read timed out"))
+                assertTrue("missing search finish:\n$joined", joined.contains("搜索完成"))
+                assertTrue("missing preview log:\n$joined", joined.contains("预览完成 《好书》"))
+                assertTrue("missing probe log:\n$joined", joined.contains("测活[慢源] 可达") && joined.contains("测活完成"))
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun defaultEnabledFalsePersistsOptInAndEmitsHints() {
+        val dir = Files.createTempDirectory("default-disabled").toFile()
+        val rules = """[
+            {"name":"常驻源","url":"https://a.example/","search":{"url":"https://a.example/s?q=%s","method":"get","result":"article","bookName":"a"},"book":{},"toc":{"item":"li a"},"chapter":{"content":"#c"}},
+            {"name":"受限源","url":"https://b.example/","defaultEnabled":false,"tag":"可能 403","note":"部分网络可能拒绝访问","search":{"url":"https://b.example/s?q=%s","method":"get","result":"article","bookName":"a"},"book":{},"toc":{"item":"li a"},"chapter":{"content":"#c"}}
+        ]"""
+        val requestedHosts = mutableListOf<String>()
+        val client = Source.client().newBuilder().addInterceptor { chain ->
+            val req = chain.request()
+            requestedHosts.add(req.url.host)
+            val body = if (req.url.encodedPath == "/s") """<article><a href="/book">测试</a></article>"""
+            else """<h1>测试</h1><li><a href="/c1">第一章</a></li>"""
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+        val stateFile = dir.resolve("queue.json")
+        try {
+            val events1 = LinkedBlockingQueue<JSONObject>()
+            OtherBooksEngine(rules, dir.resolve("books"), dir.resolve("cache"), stateFile, { events1.offer(it) }, client).use { e ->
+                e.handle(json("action" to "sources"))
+                val sources = events1.take().getJSONArray("data")
+                assertTrue(sources.getJSONObject(0).getBoolean("defaultEnabled"))
+                assertFalse(sources.getJSONObject(1).getBoolean("defaultEnabled"))
+                assertEquals("可能 403", sources.getJSONObject(1).getString("tag"))
+                assertEquals("部分网络可能拒绝访问", sources.getJSONObject(1).getString("note"))
+
+                e.handle(json("action" to "state"))
+                val initialDisabled = events1.take().getJSONObject("data").getJSONArray("disabled")
+                assertEquals(listOf("https://b.example/"), (0 until initialDisabled.length()).map { initialDisabled.getString(it) })
+
+                e.handle(json("action" to "search", "query" to "测试", "seq" to 1))
+                val d1 = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (System.nanoTime() < d1) {
+                    if (events1.poll(5, TimeUnit.SECONDS)?.getString("type") == "searched") break
+                }
+                assertTrue(requestedHosts.contains("a.example"))
+                assertFalse("defaultEnabled=false source should be skipped initially", requestedHosts.contains("b.example"))
+
+                // Toggle ON and verify persistence across restart
+                e.handle(json("action" to "toggleSource", "url" to "https://b.example/"))
+                val enabledState = events1.take().getJSONObject("data").getJSONArray("disabled")
+                assertEquals(0, enabledState.length())
+            }
+            val saved = JSONObject(stateFile.readText())
+            assertEquals(listOf("https://b.example/"), (0 until saved.getJSONArray("enabled").length()).map { saved.getJSONArray("enabled").getString(it) })
+            assertEquals(0, saved.getJSONArray("disabled").length())
+
+            requestedHosts.clear()
+            val events2 = LinkedBlockingQueue<JSONObject>()
+            OtherBooksEngine(rules, dir.resolve("books"), dir.resolve("cache"), stateFile, { events2.offer(it) }, client).use { e ->
+                e.handle(json("action" to "search", "query" to "测试", "seq" to 2))
+                val d2 = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (System.nanoTime() < d2) {
+                    if (events2.poll(5, TimeUnit.SECONDS)?.getString("type") == "searched") break
+                }
+                assertTrue("opted-in source should remain enabled after reload", requestedHosts.contains("b.example"))
+
+                e.handle(json("action" to "toggleSource", "url" to "https://b.example/"))
+                val offState = events2.take().getJSONObject("data").getJSONArray("disabled")
+                assertEquals(listOf("https://b.example/"), (0 until offState.length()).map { offState.getString(it) })
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     private fun JSONArray.objectsLast() = getJSONObject(length()-1)
 }

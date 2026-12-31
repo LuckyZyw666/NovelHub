@@ -15,21 +15,48 @@
     (info.path === '/api/jobs' || /^\/api\/jobs\/[^/]+\/(retry|resume|restart|start)$/.test(info.path));
   window.fetch = async function (url, options) {
     const info = parseRequest(url, options);
-    const response = await request.call(window, url, options);
-    if (response.ok && info) {
-      if (isTomatoJobStart(info)) {
-        tomatoActive = true;
-        hubBridge.post('tomato:download');
-      } else if (info.sameOrigin && info.method === 'GET' && info.path === '/api/jobs') {
-        response.clone().json().then(data => {
-          const active = Array.isArray(data?.items) &&
-            data.items.some(item => item?.state === 'running' || item?.state === 'queued');
-          if (active && !tomatoActive) hubBridge.post('tomato:active');
-          tomatoActive = active;
-        }).catch(() => {});
-      }
+    const isTomatoSearch = !!(info && info.sameOrigin && info.method === 'GET' && info.path === '/api/search');
+    const started = isTomatoSearch ? performance.now() : 0;
+    let queryLabel = '';
+    if (isTomatoSearch) {
+      try {
+        const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.href : url?.url || '';
+        const parsed = new URL(rawUrl, location.href);
+        queryLabel = parsed.searchParams.get('q') || parsed.searchParams.get('keyword') || '';
+      } catch {}
     }
-    return response;
+    try {
+      const response = await request.call(window, url, options);
+      if (isTomatoSearch) {
+        const ms = Math.round(performance.now() - started);
+        response.clone().json().then(data => {
+          const count = Array.isArray(data?.items) ? data.items.length : (Array.isArray(data?.books) ? data.books.length : 0);
+          hubBridge.post(`logs:search:[番茄小说] 搜索「${queryLabel}」 HTTP ${response.status} 结果=${count} 耗时=${ms}ms`);
+        }).catch(() => {
+          hubBridge.post(`logs:search:[番茄小说] 搜索「${queryLabel}」 HTTP ${response.status} 耗时=${ms}ms`);
+        });
+      }
+      if (response.ok && info) {
+        if (isTomatoJobStart(info)) {
+          tomatoActive = true;
+          hubBridge.post('tomato:download');
+        } else if (info.sameOrigin && info.method === 'GET' && info.path === '/api/jobs') {
+          response.clone().json().then(data => {
+            const active = Array.isArray(data?.items) &&
+              data.items.some(item => item?.state === 'running' || item?.state === 'queued');
+            if (active && !tomatoActive) hubBridge.post('tomato:active');
+            tomatoActive = active;
+          }).catch(() => {});
+        }
+      }
+      return response;
+    } catch (err) {
+      if (isTomatoSearch) {
+        const ms = Math.round(performance.now() - started);
+        hubBridge.post(`logs:search:[番茄小说] 搜索「${queryLabel}」 失败 耗时=${ms}ms 原因=${err?.message || err}`);
+      }
+      throw err;
+    }
   };
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && document.body?.classList.contains('other')) {
@@ -366,7 +393,7 @@
             <button type="button" class="sm logsClear">清空</button>
           </div>
         </div>
-        <p class="k logsHint">每次下载自动记录速度、重试、缺章及电源/网络锁状态，最多保留最近 30 份。</p>
+        <p class="k logsHint">自动记录下载、搜索、预览与书源测活耗时和错误详情（含 search.log），最多保留最近 30 份。</p>
         <div class="logsList"></div>`;
       anchor.after(card);
       cards.push(card);
@@ -428,7 +455,7 @@
               <button type="button" class="sm" data-log-action="export" data-log-name="${escapeHtml(item.name)}">导出</button>
               <button type="button" class="sm" data-log-action="share" data-log-name="${escapeHtml(item.name)}">分享</button>
             </div>
-          </div>`).join('') : '<p class="k logEmpty">暂无下载日志，开始下载后会自动生成。</p>';
+          </div>`).join('') : '<p class="k logEmpty">暂无日志，搜索或开始下载后会自动生成。</p>';
         cards.forEach(c => { c.querySelector('.logsList').innerHTML = html; });
       }
       if (message?.type === 'logContent' && message.data) {

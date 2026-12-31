@@ -17,6 +17,7 @@ class DownloadLogTest {
     @Test fun validatesSafeLogNames() {
         assertTrue(LogPolicy.isSafeName("20261230-161000_tomato_t12.log"))
         assertTrue(LogPolicy.isSafeName("system.log"))
+        assertTrue(LogPolicy.isSafeName("search.log"))
         assertFalse(LogPolicy.isSafeName("../secret.log"))
         assertFalse(LogPolicy.isSafeName("a/b.log"))
         assertFalse(LogPolicy.isSafeName("foo.txt"))

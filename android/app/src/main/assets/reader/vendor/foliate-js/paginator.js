@@ -432,9 +432,14 @@ export class Paginator extends HTMLElement {
     #top
     #background
     #container
+    #buffer
     #header
     #footer
     #view
+    #preload = null
+    #preloadTimer = 0
+    #preloadToken = 0
+    #pendingDispose = []
     #vertical = false
     #rtl = false
     #margin = 0
@@ -505,15 +510,21 @@ export class Paginator extends HTMLElement {
             grid-column: 1 / -1;
             grid-row: 1 / -1;
         }
-        #container {
+        .slot {
             grid-column: 2 / 5;
             grid-row: 2;
             overflow: hidden;
+            position: relative;
         }
-        :host([flow="scrolled"]) #container {
+        :host([flow="scrolled"]) .slot {
             grid-column: 1 / -1;
             grid-row: 1 / -1;
             overflow: auto;
+        }
+        .slot.inactive {
+            visibility: hidden;
+            pointer-events: none;
+            z-index: -1;
         }
         #header {
             grid-column: 3 / 4;
@@ -546,25 +557,31 @@ export class Paginator extends HTMLElement {
         <div id="top">
             <div id="background" part="filter"></div>
             <div id="header"></div>
-            <div id="container"></div>
+            <div id="slotA" class="slot"></div>
+            <div id="slotB" class="slot inactive"></div>
             <div id="footer"></div>
         </div>
         `
 
         this.#top = this.#root.getElementById('top')
         this.#background = this.#root.getElementById('background')
-        this.#container = this.#root.getElementById('container')
+        this.#container = this.#root.getElementById('slotA')
+        this.#buffer = this.#root.getElementById('slotB')
         this.#header = this.#root.getElementById('header')
         this.#footer = this.#root.getElementById('footer')
 
         this.#observer.observe(this.#container)
-        this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
-        this.#container.addEventListener('scroll', debounce(() => {
-            if (this.scrolled) {
-                if (this.#justAnchored) this.#justAnchored = false
-                else this.#afterScroll('scroll')
-            }
-        }, 250))
+        for (const slot of [this.#container, this.#buffer]) {
+            slot.addEventListener('scroll', () => {
+                if (slot === this.#container) this.dispatchEvent(new Event('scroll'))
+            })
+            slot.addEventListener('scroll', debounce(() => {
+                if (slot === this.#container && this.scrolled) {
+                    if (this.#justAnchored) this.#justAnchored = false
+                    else this.#afterScroll('scroll')
+                }
+            }, 250))
+        }
 
         const opts = { passive: false }
         this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
@@ -632,15 +649,18 @@ export class Paginator extends HTMLElement {
     attributeChangedCallback(name, _, value) {
         switch (name) {
             case 'flow':
+                this.#clearPreload()
                 this.render()
                 break
             case 'gap':
             case 'margin':
             case 'max-block-size':
             case 'max-column-count':
+                this.#clearPreload()
                 this.#top.style.setProperty('--_' + name, value)
                 break
             case 'max-inline-size':
+                this.#clearPreload()
                 // needs explicit `render()` as it doesn't necessarily resize
                 this.#top.style.setProperty('--_' + name, value)
                 this.render()
@@ -667,27 +687,106 @@ export class Paginator extends HTMLElement {
                     `break-${x}: ${y ?? ''}column`))
         })
     }
+    #clearPreload() {
+        if (this.#preloadTimer) {
+            clearTimeout(this.#preloadTimer)
+            this.#preloadTimer = 0
+        }
+        this.#preloadToken++
+        if (this.#preload) {
+            const stale = this.#preload
+            this.#preload = null
+            stale.view.destroy()
+            stale.view.element.remove()
+            this.sections?.[stale.index]?.unload?.()
+        }
+    }
+    #flushDispose() {
+        while (this.#pendingDispose.length) {
+            const { view, index } = this.#pendingDispose.shift()
+            view?.destroy()
+            view?.element?.remove()
+            if (index >= 0 && index !== this.#index) this.sections?.[index]?.unload?.()
+        }
+    }
+    #schedulePreload(fromIndex) {
+        if (this.scrolled || !this.sections) return
+        const nextIndex = this.#adjacentIndex(1)
+        if (nextIndex == null || nextIndex === fromIndex || this.#preload?.index === nextIndex) return
+        if (this.#preloadTimer) clearTimeout(this.#preloadTimer)
+        const token = ++this.#preloadToken
+        this.#preloadTimer = setTimeout(() => {
+            this.#preloadTimer = 0
+            this.#preloadSection(nextIndex, token)
+        }, 60)
+    }
+    async #preloadSection(index, token) {
+        if (token !== this.#preloadToken || this.scrolled || this.#index === index) return
+        this.#flushDispose()
+        this.#clearPreload()
+        // `#clearPreload()` incremented `#preloadToken`; capture fresh token.
+        const myToken = this.#preloadToken
+        try {
+            const src = await Promise.resolve(this.sections[index].load())
+            if (myToken !== this.#preloadToken || this.scrolled || this.#index === index || !src) {
+                this.sections[index]?.unload?.()
+                return
+            }
+            const bufferSlot = this.#buffer
+            bufferSlot.scrollLeft = 0
+            bufferSlot.scrollTop = 0
+            const view = new View({
+                container: this,
+                onExpand: () => {
+                    if (this.#view === view) this.#scrollToAnchor(this.#anchor)
+                },
+            })
+            bufferSlot.replaceChildren(view.element)
+            const entry = { index, view, vertical: false, rtl: false, background: '', ready: false }
+            this.#preload = entry
+            await view.load(
+                src,
+                doc => {
+                    if (doc.head) {
+                        const $styleBefore = doc.createElement('style')
+                        doc.head.prepend($styleBefore)
+                        const $style = doc.createElement('style')
+                        doc.head.append($style)
+                        this.#styleMap.set(doc, [$styleBefore, $style])
+                        this.#applyStylesToDoc(doc, this.#styles)
+                    }
+                },
+                ({ vertical, rtl, background }) => {
+                    entry.vertical = vertical
+                    entry.rtl = rtl
+                    entry.background = background
+                    return this.#computeLayout({ vertical, rtl })
+                }
+            )
+            if (myToken !== this.#preloadToken || this.#preload !== entry) {
+                return
+            }
+            entry.ready = true
+        } catch (_) {
+            if (this.#preload?.index === index) this.#clearPreload()
+        }
+    }
     #createView() {
         if (this.#view) {
             this.#view.destroy()
-            this.#container.removeChild(this.#view.element)
+            this.#view.element.remove()
         }
-        this.#view = new View({
+        const view = new View({
             container: this,
-            onExpand: () => this.#scrollToAnchor(this.#anchor),
+            onExpand: () => {
+                if (this.#view === view) this.#scrollToAnchor(this.#anchor)
+            },
         })
-        this.#container.append(this.#view.element)
-        return this.#view
+        this.#container.replaceChildren(view.element)
+        this.#view = view
+        return view
     }
-    #beforeRender({ vertical, rtl, background }) {
-        this.#vertical = vertical
-        this.#rtl = rtl
-        this.#top.classList.toggle('vertical', vertical)
-
-        // set background to `doc` background
-        // this is needed because the iframe does not fill the whole element
-        this.#background.style.background = background
-
+    #computeLayout({ vertical, rtl }) {
         const { width, height } = this.#container.getBoundingClientRect()
         const size = vertical ? height : width
 
@@ -695,50 +794,37 @@ export class Paginator extends HTMLElement {
         const maxInlineSize = parseFloat(style.getPropertyValue('--_max-inline-size'))
         const maxColumnCount = parseInt(style.getPropertyValue('--_max-column-count-spread'))
         const margin = parseFloat(style.getPropertyValue('--_margin'))
-        this.#margin = margin
 
         const g = parseFloat(style.getPropertyValue('--_gap')) / 100
-        // The gap will be a percentage of the #container, not the whole view.
-        // This means the outer padding will be bigger than the column gap. Let
-        // `a` be the gap percentage. The actual percentage for the column gap
-        // will be (1 - a) * a. Let us call this `b`.
-        //
-        // To make them the same, we start by shrinking the outer padding
-        // setting to `b`, but keep the column gap setting the same at `a`. Then
-        // the actual size for the column gap will be (1 - b) * a. Repeating the
-        // process again and again, we get the sequence
-        //     x₁ = (1 - b) * a
-        //     x₂ = (1 - x₁) * a
-        //     ...
-        // which converges to x = (1 - x) * a. Solving for x, x = a / (1 + a).
-        // So to make the spacing even, we must shrink the outer padding with
-        //     f(x) = x / (1 + x).
-        // But we want to keep the outer padding, and make the inner gap bigger.
-        // So we apply the inverse, f⁻¹ = -x / (x - 1) to the column gap.
         const gap = -g / (g - 1) * size
 
         const flow = this.getAttribute('flow')
         if (flow === 'scrolled') {
-            // FIXME: vertical-rl only, not -lr
+            return { flow, margin, gap, columnWidth: maxInlineSize, divisor: 1, vertical, rtl }
+        }
+        const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
+        const columnWidth = (size / divisor) - gap
+        const marginalDivisor = vertical
+            ? Math.min(2, Math.ceil(width / maxInlineSize))
+            : divisor
+        return { flow, height, width, margin, gap, columnWidth, divisor, marginalDivisor, vertical, rtl }
+    }
+    #applyChrome({ flow, vertical, rtl, background, margin, gap, marginalDivisor }) {
+        this.#vertical = vertical
+        this.#rtl = rtl
+        this.#margin = margin
+        this.#top.classList.toggle('vertical', vertical)
+        this.#background.style.background = background
+        if (flow === 'scrolled') {
             this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
             this.#top.style.padding = '0'
-            const columnWidth = maxInlineSize
-
             this.heads = null
             this.feet = null
             this.#header.replaceChildren()
             this.#footer.replaceChildren()
-
-            return { flow, margin, gap, columnWidth }
+            return
         }
-
-        const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
-        const columnWidth = (size / divisor) - gap
         this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
-
-        const marginalDivisor = vertical
-            ? Math.min(2, Math.ceil(width / maxInlineSize))
-            : divisor
         const marginalStyle = {
             gridTemplateColumns: `repeat(${marginalDivisor}, 1fr)`,
             gap: `${gap}px`,
@@ -752,16 +838,21 @@ export class Paginator extends HTMLElement {
         this.feet = feet.map(el => el.children[0])
         this.#header.replaceChildren(...heads)
         this.#footer.replaceChildren(...feet)
-
-        return { height, width, margin, gap, columnWidth }
+    }
+    #beforeRender({ vertical, rtl, background }) {
+        const layout = this.#computeLayout({ vertical, rtl })
+        this.#applyChrome({ ...layout, background })
+        return layout
     }
     render() {
         if (!this.#view) return
+        this.#clearPreload()
         this.#view.render(this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,
         }))
         this.#scrollToAnchor(this.#anchor)
+        if (this.#index >= 0) this.#schedulePreload(this.#index)
     }
     get scrolled() {
         return this.getAttribute('flow') === 'scrolled'
@@ -822,12 +913,17 @@ export class Paginator extends HTMLElement {
         else if (vAdj < -0.25 || (moved < -0.22 && vAdj < 0.15)) page = basePage - 1
         page = Math.max(minPage, Math.min(maxPage, page))
 
-        this.#scrollToPage(page, 'snap').then(() => {
+        this.#scrollToPage(page, 'snap').then(completed => {
+            if (completed === false) return
             const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
-            if (dir) return this.#goTo({
-                index: this.#adjacentIndex(dir),
+            if (!dir || this.#locked) return
+            const nextIndex = this.#adjacentIndex(dir)
+            if (nextIndex == null) return
+            this.#locked = true
+            return this.#goTo({
+                index: nextIndex,
                 anchor: dir < 0 ? () => 1 : () => 0,
-            })
+            }).finally(() => { this.#locked = false })
         })
     }
     #onTouchStart(e) {
@@ -926,32 +1022,37 @@ export class Paginator extends HTMLElement {
     async #scrollTo(offset, reason, smooth) {
         const element = this.#container
         const { scrollProp, size } = this
+        const absPage = size > 0 ? Math.round(Math.abs(offset) / size) : 1
+        const isOverscroll = !this.scrolled && reason !== 'navigation' && reason !== 'anchor' &&
+            reason !== 'selection' && this.pages > 2 && (absPage <= 0 || absPage >= this.pages - 1)
         if (element[scrollProp] === offset) {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
-            this.#afterScroll(reason)
-            return
+            if (!isOverscroll) this.#afterScroll(reason)
+            return true
         }
         // FIXME: vertical-rl only, not -lr
         if (this.scrolled && this.#vertical) offset = -offset
         if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) {
             const from = element[scrollProp]
             const dist = Math.abs(offset - from)
-            const duration = Math.round(Math.max(150, Math.min(340, (dist / Math.max(1, size)) * 310)))
+            const duration = Math.round(Math.max(120, Math.min(260, (dist / Math.max(1, size)) * 240)))
             const token = ++this.#animToken
             return animate(
                 from, offset, duration, easeOutQuart,
                 x => element[scrollProp] = x,
                 () => this.#animToken === token,
             ).then(completed => {
-                if (!completed) return
+                if (!completed) return false
                 this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
-                this.#afterScroll(reason)
+                if (!isOverscroll) this.#afterScroll(reason)
+                return true
             })
         }
         else {
             element[scrollProp] = offset
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
-            this.#afterScroll(reason)
+            if (!isOverscroll) this.#afterScroll(reason)
+            return true
         }
     }
     async #scrollToPage(page, reason, smooth) {
@@ -1045,22 +1146,58 @@ export class Paginator extends HTMLElement {
         return index >= 0 && index <= this.sections.length - 1
     }
     async #goTo({ index, anchor, select}) {
-        if (index === this.#index) await this.#display({ index, anchor, select })
-        else {
-            const oldIndex = this.#index
-            const onLoad = detail => {
-                this.sections[oldIndex]?.unload?.()
-                this.setStyles(this.#styles)
-                this.dispatchEvent(new CustomEvent('load', { detail }))
-            }
-            await this.#display(Promise.resolve(this.sections[index].load())
-                .then(src => ({ index, src, anchor, onLoad, select }))
-                .catch(e => {
-                    console.warn(e)
-                    console.warn(new Error(`Failed to load section ${index}`))
-                    return {}
-                }))
+        if (index === this.#index) {
+            await this.#display({ index, anchor, select })
+            return
         }
+        this.#flushDispose()
+        const oldIndex = this.#index
+        const pre = this.#preload
+        if (pre && pre.ready && pre.index === index && pre.view.document) {
+            this.#preload = null
+            this.#preloadToken++
+            const oldView = this.#view
+            const oldSlot = this.#container
+            this.#container = this.#buffer
+            this.#buffer = oldSlot
+            this.#container.classList.remove('inactive')
+            this.#buffer.classList.add('inactive')
+            this.#view = pre.view
+            this.#index = index
+            const layout = this.#computeLayout({ vertical: pre.vertical, rtl: pre.rtl })
+            this.#applyChrome({ ...layout, background: pre.background })
+            this.setStyles(this.#styles)
+            const doc = pre.view.document
+            this.dispatchEvent(new CustomEvent('create-overlayer', {
+                detail: {
+                    doc, index,
+                    attach: overlayer => pre.view.overlayer = overlayer,
+                },
+            }))
+            this.dispatchEvent(new CustomEvent('load', { detail: { doc, index } }))
+            await this.scrollToAnchor((typeof anchor === 'function'
+                ? anchor(doc) : anchor) ?? 0, select)
+            if (oldView) {
+                this.#pendingDispose.push({ view: oldView, index: oldIndex })
+                setTimeout(() => this.#flushDispose(), 0)
+            }
+            this.#schedulePreload(index)
+            return
+        }
+        this.#clearPreload()
+        const onLoad = detail => {
+            this.sections[oldIndex]?.unload?.()
+            this.setStyles(this.#styles)
+            this.dispatchEvent(new CustomEvent('load', { detail }))
+        }
+        await this.#display(Promise.resolve(this.sections[index].load())
+            .then(src => ({ index, src, anchor, onLoad, select }))
+            .catch(e => {
+                console.warn(e)
+                console.warn(new Error(`Failed to load section ${index}`))
+                return {}
+            }))
+        this.#schedulePreload(index)
     }
     async goTo(target) {
         if (this.#locked) return
@@ -1075,8 +1212,9 @@ export class Paginator extends HTMLElement {
             return true
         }
         if (this.atStart) return
+        if (this.page <= 1) return true
         const page = this.page - 1
-        return this.#scrollToPage(page, 'page', true).then(() => page <= 0)
+        return this.#scrollToPage(page, 'page', true).then(completed => completed !== false && page <= 0)
     }
     #scrollNext(distance) {
         if (!this.#view) return true
@@ -1086,9 +1224,10 @@ export class Paginator extends HTMLElement {
             return true
         }
         if (this.atEnd) return
+        if (this.page >= this.pages - 2) return true
         const page = this.page + 1
         const pages = this.pages
-        return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
+        return this.#scrollToPage(page, 'page', true).then(completed => completed !== false && page >= pages - 1)
     }
     get atStart() {
         return this.#adjacentIndex(-1) == null && this.page <= 1
@@ -1101,16 +1240,22 @@ export class Paginator extends HTMLElement {
             if (this.sections[index]?.linear !== 'no') return index
     }
     async #turnPage(dir, distance) {
-        if (this.#locked) return
+        if (this.#locked) return { turned: false, reason: 'locked' }
         this.#locked = true
-        const prev = dir === -1
-        const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
-        if (shouldGo) await this.#goTo({
-            index: this.#adjacentIndex(dir),
-            anchor: prev ? () => 1 : () => 0,
-        })
-        if (shouldGo || !this.hasAttribute('animated')) await wait(100)
-        this.#locked = false
+        try {
+            const prev = dir === -1
+            const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
+            if (shouldGo) {
+                const nextIndex = this.#adjacentIndex(dir)
+                if (nextIndex != null) await this.#goTo({
+                    index: nextIndex,
+                    anchor: prev ? () => 1 : () => 0,
+                })
+            }
+            return { turned: true, crossed: Boolean(shouldGo) }
+        } finally {
+            this.#locked = false
+        }
     }
     prev(distance) {
         return this.#turnPage(-1, distance)
@@ -1140,30 +1285,40 @@ export class Paginator extends HTMLElement {
         }]
         return []
     }
-    setStyles(styles) {
-        this.#styles = styles
-        const $$styles = this.#styleMap.get(this.#view?.document)
-        if (!$$styles) return
+    #applyStylesToDoc(doc, styles) {
+        const $$styles = this.#styleMap.get(doc)
+        if (!$$styles || styles == null) return
         const [$beforeStyle, $style] = $$styles
         if (Array.isArray(styles)) {
             const [beforeStyle, style] = styles
             $beforeStyle.textContent = beforeStyle
             $style.textContent = style
         } else $style.textContent = styles
+    }
+    setStyles(styles) {
+        const changed = styles !== this.#styles
+        this.#styles = styles
+        this.#applyStylesToDoc(this.#view?.document, styles)
+        if (changed) this.#clearPreload()
 
         // NOTE: needs `requestAnimationFrame` in Chromium
-        requestAnimationFrame(() =>
-            this.#background.style.background = getBackground(this.#view.document))
+        requestAnimationFrame(() => {
+            if (this.#view?.document)
+                this.#background.style.background = getBackground(this.#view.document)
+        })
 
         // needed because the resize observer doesn't work in Firefox
         this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
+        if (changed && this.#index >= 0) this.#schedulePreload(this.#index)
     }
     focusView() {
         this.#view.document.defaultView.focus()
     }
     destroy() {
         this.#observer.unobserve(this)
-        this.#view.destroy()
+        this.#clearPreload()
+        this.#flushDispose()
+        this.#view?.destroy()
         this.#view = null
         this.sections[this.#index]?.unload?.()
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)

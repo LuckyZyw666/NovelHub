@@ -507,6 +507,7 @@ body.bars-open .bottom-bar {
   z-index: 11;
   pointer-events: none;
   overflow: hidden;
+  contain: strict;
 }
 .page-fx-layer.top { z-index: 12; }
 .page-fx-sheet {
@@ -515,16 +516,18 @@ body.bars-open .bottom-bar {
   overflow: hidden;
   background: var(--bg);
   will-change: transform, clip-path;
+  contain: layout style paint;
 }
 .curl-back-tint {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: var(--surface);
-  opacity: 0.78;
+  background: linear-gradient(110deg, rgba(0,0,0,0.04), rgba(255,255,255,0.12) 45%, rgba(0,0,0,0.06));
+  background-color: var(--surface);
+  opacity: 0.96;
 }
-:root[data-theme="dark"] .curl-back-tint { background: #221d1d; opacity: 0.84; }
-:root[data-theme="slate"] .curl-back-tint { background: #2f343c; opacity: 0.84; }
+:root[data-theme="dark"] .curl-back-tint { background-color: #221d1d; opacity: 0.98; }
+:root[data-theme="slate"] .curl-back-tint { background-color: #2f343c; opacity: 0.98; }
 .curl-canvas {
   position: absolute;
   inset: 0;

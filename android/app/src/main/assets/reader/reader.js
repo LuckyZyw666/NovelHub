@@ -49,7 +49,6 @@ for (const sec of [5, 12, 25, 45, 75]) {
 }
 
 const info = JSON.parse(bridge.getBookInfo());
-rlog(`init format=${info.format} file=${info.fileName || info.title} size=${info.size}B hasProgress=${Boolean(info.progress?.cfi || info.progress?.chapterIndex)}`);
 const legacyFlow = info.settings?.flow === 'scrolled' ? 'scrolled' : 'paginated';
 const initialPageMode = PAGE_MODES.has(info.settings?.pageMode)
   ? info.settings.pageMode
@@ -61,6 +60,7 @@ let settings = {
   pageMode: initialPageMode,
   flow: initialPageMode === 'scroll' ? 'scrolled' : 'paginated',
 };
+rlog(`init format=${info.format} file=${info.fileName || info.title} size=${info.size}B hasProgress=${Boolean(info.progress?.cfi || info.progress?.chapterIndex)} pageMode=${settings.pageMode} font=${settings.fontSize} lh=${settings.lineHeight} dpr=${(window.devicePixelRatio || 1).toFixed(2)}`);
 let progress = info.progress || {};
 let mode = info.format; // 'epub' | 'txt'
 let epubView = null;
@@ -83,6 +83,10 @@ let tocReversed = false;
 let tocUsingSections = false;
 let tocFilterTimer = null;
 let tapLogCount = 0;
+let lastTurnStartMs = 0;
+let lastRelocateLogMs = 0;
+let lastLoggedSection = -1;
+const docCssCache = new WeakMap();
 
 function showToast(msg, ms = 2400) {
   const el = $('readerToast');
@@ -190,7 +194,10 @@ function applySettings(persist = true) {
   document.querySelectorAll('#lineGroup .seg-btn').forEach(b => b.classList.toggle('active', Math.abs(Number(b.dataset.line) - settings.lineHeight) < 0.08));
   document.querySelectorAll('#flowGroup .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === settings.pageMode));
   bridge.setTheme(settings.theme);
-  if (persist) bridge.saveSettings(JSON.stringify(settings));
+  if (persist) {
+    bridge.saveSettings(JSON.stringify(settings));
+    rlog(`settings pageMode=${settings.pageMode} theme=${settings.theme} font=${settings.fontSize} lh=${settings.lineHeight}`);
+  }
   if (mode === 'epub' && epubView?.renderer) {
     if (settings.pageMode === 'slide') epubView.renderer.setAttribute('animated', '');
     else epubView.renderer.removeAttribute('animated');
@@ -225,6 +232,7 @@ function cancelActiveTurn() {
 }
 
 function captureEpubSnapshot() {
+  const snapT0 = performance.now();
   const doc = epubView?.renderer?.getContents?.()?.[0]?.doc;
   if (!doc?.body) return null;
   if ((doc.body.outerHTML?.length || 0) > 120000) return null;
@@ -236,17 +244,21 @@ function captureEpubSnapshot() {
   host.setAttribute('aria-hidden', 'true');
   const shadow = host.attachShadow({ mode: 'open' });
   const t = THEMES[settings.theme] || THEMES.paper;
-  let cssText = '';
-  for (const sheet of Array.from(doc.styleSheets || [])) {
-    try {
-      for (const rule of Array.from(sheet.cssRules || [])) cssText += rule.cssText + '\n';
-    } catch (_) {
-      if (sheet.ownerNode?.tagName === 'STYLE') cssText += (sheet.ownerNode.textContent || '') + '\n';
+  let cssText = docCssCache.get(doc);
+  if (cssText == null) {
+    cssText = '';
+    for (const sheet of Array.from(doc.styleSheets || [])) {
+      try {
+        for (const rule of Array.from(sheet.cssRules || [])) cssText += rule.cssText + '\n';
+      } catch (_) {
+        if (sheet.ownerNode?.tagName === 'STYLE') cssText += (sheet.ownerNode.textContent || '') + '\n';
+      }
     }
+    docCssCache.set(doc, cssText);
   }
   const baseStyle = document.createElement('style');
   baseStyle.textContent = `
-    :host { display: block; width: 100%; height: 100%; overflow: hidden; background: ${t.bg}; color: ${t.fg}; }
+    :host { display: block; width: 100%; height: 100%; overflow: hidden; background: ${t.bg}; color: ${t.fg}; contain: layout style paint; }
     ${cssText}
     .snap-html { position: absolute; overflow: visible !important; }
     .snap-body { background: transparent !important; }
@@ -287,6 +299,7 @@ function captureEpubSnapshot() {
   }
   snapHtml.appendChild(snapBody);
   shadow.appendChild(snapHtml);
+  host.dataset.snapMs = String(Math.round(performance.now() - snapT0));
   return host;
 }
 
@@ -557,6 +570,21 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
   const forward = dir > 0;
   const token = { alive: true };
   const snapshot = captureSnapshot?.() || null;
+  const snapMs = Number(snapshot?.dataset?.snapMs || 0);
+  let turnPromise = null;
+  let turnStarted = false;
+  const startTurn = () => {
+    if (turnStarted || !token.alive) return turnPromise;
+    turnStarted = true;
+    lastTurnStartMs = performance.now();
+    turnPromise = Promise.resolve(applyForward()).then(res => {
+      const dt = Math.round(performance.now() - lastTurnStartMs);
+      if (res?.turned === false) rlog(`turn dropped mode=${pageMode} dir=${dir} reason=${res.reason} snapMs=${snapMs}ms`);
+      else if (res?.crossed || dt >= 80 || snapMs >= 16) rlog(`turn mode=${pageMode} dir=${dir} dt=${dt}ms snapMs=${snapMs}ms${res?.crossed ? ' cross=1' : ''}`);
+      return res;
+    });
+    return turnPromise;
+  };
 
   const layer = document.createElement('div');
   layer.className = 'page-fx-layer';
@@ -590,7 +618,7 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
       viewEl.style.zIndex = '12';
       viewEl.style.boxShadow = '-14px 0 32px rgba(0,0,0,0.22)';
       viewEl.style.transform = `translateX(${W}px)`;
-      const turned = Promise.resolve(applyForward());
+      requestAnimationFrame(startTurn);
       let curX = W;
       return {
         update(x) {
@@ -600,15 +628,19 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
         },
         finish(commit) {
           if (!token.alive) return;
+          if (commit) startTurn();
           const target = commit ? 0 : W;
           const dist = Math.abs(target - curX);
-          const dur = Math.round(clamp((dist / W) * 300, 140, 290));
+          const dur = Math.round(clamp((dist / W) * 260, 130, 260));
           const startX = curX;
           animateTween(dur, easeOutQuart, p => {
             viewEl.style.transform = `translateX(${(startX + (target - startX) * p).toFixed(1)}px)`;
           }, async () => {
-            if (!commit) {
-              try { await turned; await applyUndo?.(); } catch (_) {}
+            if (!commit && turnStarted) {
+              try {
+                const res = await turnPromise;
+                if (res?.turned !== false) await applyUndo?.();
+              } catch (_) {}
             }
             cleanup();
           }, () => token.alive);
@@ -626,7 +658,7 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
     sheet.appendChild(edge);
     layer.appendChild(sheet);
     document.body.appendChild(layer);
-    const turned = Promise.resolve(applyForward());
+    requestAnimationFrame(startTurn);
     let curX = 0;
     return {
       update(x) {
@@ -636,15 +668,19 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
       },
       finish(commit) {
         if (!token.alive) return;
+        if (commit) startTurn();
         const target = commit ? W : 0;
         const dist = Math.abs(target - curX);
-        const dur = Math.round(clamp((dist / W) * 300, 140, 290));
+        const dur = Math.round(clamp((dist / W) * 260, 130, 260));
         const startX = curX;
         animateTween(dur, easeOutQuart, p => {
           sheet.style.transform = `translateX(${(startX + (target - startX) * p).toFixed(1)}px)`;
         }, async () => {
-          if (!commit) {
-            try { await turned; await applyUndo?.(); } catch (_) {}
+          if (!commit && turnStarted) {
+            try {
+              const res = await turnPromise;
+              if (res?.turned !== false) await applyUndo?.();
+            } catch (_) {}
           }
           cleanup();
         }, () => token.alive);
@@ -653,27 +689,20 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
     };
   }
 
-  // Curl (仿真) — real-time Bézier paper curl!
+  // Curl (仿真) — real-time Bézier paper curl (single DOM snapshot, 1x shadow canvas)
   const curlStyle = startY < H * 0.35 ? 'top' : (startY > H * 0.65 ? 'bottom' : 'cylinder');
   const canvas = document.createElement('canvas');
   canvas.className = 'curl-canvas';
-  const dpr = Math.min(1.5, window.devicePixelRatio || 1);
-  canvas.width = Math.round(W * dpr);
-  canvas.height = Math.round(H * dpr);
+  canvas.width = Math.round(W);
+  canvas.height = Math.round(H);
   const ctx = canvas.getContext('2d');
-  if (ctx) ctx.scale(dpr, dpr);
 
   if (forward) {
     layer.classList.add('top');
     const frontSheet = snapshot || Object.assign(document.createElement('div'), { className: 'page-fx-sheet' });
     frontSheet.className = 'page-fx-sheet';
     const backSheet = document.createElement('div');
-    backSheet.className = 'page-fx-sheet';
-    const backMirror = snapshot ? snapshot.cloneNode(true) : null;
-    if (backMirror) {
-      backMirror.style.transformOrigin = '0 0';
-      backSheet.appendChild(backMirror);
-    }
+    backSheet.className = 'page-fx-sheet curl-back-sheet';
     const backTint = document.createElement('div');
     backTint.className = 'curl-back-tint';
     backSheet.appendChild(backTint);
@@ -691,11 +720,10 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
       const geom = computeCurlGeometry(ax, ay, W, H, curlStyle);
       frontSheet.style.clipPath = toPolyCSS(geom.frontPoly);
       backSheet.style.clipPath = toPolyCSS(geom.backPoly);
-      if (backMirror) backMirror.style.transform = geom.matrix;
       if (ctx) drawCurlShadows(ctx, geom, W, H, dark);
     };
     draw(lastAx, lastAy);
-    const turned = Promise.resolve(applyForward());
+    requestAnimationFrame(startTurn);
 
     return {
       update(ax, ay) {
@@ -704,6 +732,7 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
       },
       finish(commit) {
         if (!token.alive) return;
+        if (commit) startTurn();
         const startAx = lastAx;
         const startAy = lastAy;
         const targetAx = commit ? -W * 1.08 : W - 2;
@@ -711,13 +740,16 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
           ? (commit ? H * 0.34 : 12)
           : (curlStyle === 'bottom' ? (commit ? H * 0.66 : H - 12) : H * 0.5);
         const dist = Math.abs(targetAx - startAx);
-        const dur = Math.round(clamp((dist / W) * 340, 170, 380));
+        const dur = Math.round(clamp((dist / W) * 280, 140, 290));
         animateTween(dur, easeOutCubic, p => {
           const arc = (commit && curlStyle !== 'cylinder') ? Math.sin(p * Math.PI) * (curlStyle === 'bottom' ? -24 : 24) : 0;
           draw(startAx + (targetAx - startAx) * p, startAy + (targetAy - startAy) * p + arc);
         }, async () => {
-          if (!commit) {
-            try { await turned; await applyUndo?.(); } catch (_) {}
+          if (!commit && turnStarted) {
+            try {
+              const res = await turnPromise;
+              if (res?.turned !== false) await applyUndo?.();
+            } catch (_) {}
           }
           cleanup();
         }, () => token.alive);
@@ -775,7 +807,7 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
     }
   };
   drawPrev(lastX);
-  const turned = Promise.resolve(applyForward());
+  requestAnimationFrame(startTurn);
   return {
     update(ax) {
       if (!token.alive) return;
@@ -783,15 +815,19 @@ function createInteractiveSession({ pageMode, dir, startY, viewEl, captureSnapsh
     },
     finish(commit) {
       if (!token.alive) return;
+      if (commit) startTurn();
       const startX = lastX;
       const targetX = commit ? W * 1.06 : 0;
       const dist = Math.abs(targetX - startX);
-      const dur = Math.round(clamp((dist / W) * 330, 160, 340));
+      const dur = Math.round(clamp((dist / W) * 280, 140, 290));
       animateTween(dur, easeOutCubic, p => {
         drawPrev(startX + (targetX - startX) * p);
       }, async () => {
-        if (!commit) {
-          try { await turned; await applyUndo?.(); } catch (_) {}
+        if (!commit && turnStarted) {
+          try {
+            const res = await turnPromise;
+            if (res?.turned !== false) await applyUndo?.();
+          } catch (_) {}
         }
         fullCleanup();
       }, () => token.alive);
@@ -837,7 +873,17 @@ function turnEpub(dir) {
     dir,
     viewEl: $('epubView'),
     captureSnapshot: captureEpubSnapshot,
-    applyTurn: () => (dir > 0 ? epubView.next() : epubView.prev()),
+    applyTurn: () => {
+      lastTurnStartMs = performance.now();
+      return (dir > 0 ? epubView.next() : epubView.prev()).then(res => {
+        if (settings.pageMode !== 'curl' && settings.pageMode !== 'cover') {
+          const dt = Math.round(performance.now() - lastTurnStartMs);
+          if (res?.turned === false) rlog(`turn dropped mode=${settings.pageMode} dir=${dir} reason=${res.reason}`);
+          else if (res?.crossed || dt >= 80) rlog(`turn mode=${settings.pageMode} dir=${dir} dt=${dt}ms${res?.crossed ? ' cross=1' : ''}`);
+        }
+        return res;
+      });
+    },
   });
 }
 
@@ -1237,9 +1283,13 @@ async function initEpub() {
   });
 
   view.addEventListener('load', ({ detail: { doc, index } }) => {
+    const loadNow = performance.now();
     if (!loggedFirstLoad) {
       loggedFirstLoad = true;
       rlog(`first section load index=${index}`);
+    } else {
+      const dt = lastTurnStartMs > 0 ? Math.round(loadNow - lastTurnStartMs) : -1;
+      rlog(`section load index=${index}${dt >= 0 ? ` dt=${dt}ms` : ''}`);
     }
     attachEpubSwipeTurn(doc);
     bindTapGuard(doc, e => {
@@ -1264,9 +1314,20 @@ async function initEpub() {
 
   view.addEventListener('relocate', ({ detail }) => {
     const fraction = Math.max(0, Math.min(1, detail.fraction || 0));
+    const sec = detail.section?.current ?? -1;
     if (!loggedFirstRelocate) {
       loggedFirstRelocate = true;
+      lastLoggedSection = sec;
       rlog(`first relocate fraction=${fraction.toFixed(4)} hasCfi=${Boolean(detail.cfi)} toc=${detail.tocItem?.label || ''}`);
+    } else {
+      const now = performance.now();
+      const secChanged = sec !== lastLoggedSection;
+      if (secChanged || now - lastRelocateLogMs >= 250) {
+        lastLoggedSection = sec;
+        lastRelocateLogMs = now;
+        const dt = lastTurnStartMs > 0 ? Math.round(now - lastTurnStartMs) : -1;
+        rlog(`relocate reason=${detail.reason || 'auto'} sec=${sec} frac=${fraction.toFixed(4)}${dt >= 0 && dt < 3000 ? ` dt=${dt}ms` : ''}`);
+      }
     }
     $('progressSlider').value = String(Math.round(fraction * 1000));
     $('pctLabel').textContent = Math.round(fraction * 100) + '%';

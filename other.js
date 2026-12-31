@@ -15,6 +15,10 @@ document.addEventListener('DOMContentLoaded', () => {
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
          <rect x="3" y="4.2" width="4.4" height="15.6" rx="1.2" fill="currentColor" fill-opacity=".1"/><rect x="8.8" y="4.2" width="4.4" height="15.6" rx="1.2"/><rect x="15.1" y="4.8" width="4.4" height="14.8" rx="1.2" transform="rotate(-11 17.3 19.6)"/><path d="M5.2 8.2v7.6m5.8-7.6v7.6" opacity=".8"/></svg>其他小说<span id="otherCount"></span>
       </button>
+      <button id="classics" aria-pressed="false">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+         <path fill="currentColor" fill-opacity=".12" d="M4.5 5.4A2.1 2.1 0 0 1 6.6 3.3H12v16.4H6.6a2.1 2.1 0 0 0-2.1 2.1Z"/><path d="M12 3.3h5.4a2.1 2.1 0 0 1 2.1 2.1v16.4a2.1 2.1 0 0 0-2.1-2.1H12Z"/><path d="M15.6 7.8v3.4m-1.7-1.7h3.4" opacity=".8"/></svg>经典公版<span id="classicCount"></span>
+      </button>
     </div>`;
   main.prepend(sourceBar);
   const open = $('#openBooks');
@@ -74,7 +78,7 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
       <div class="resultHead"><strong>搜索书源</strong><span id="sourceTotal" class="k"></span>
         <button id="probeSources" class="primary">一键测活</button></div>
-      <p class="k">勾选参与下次搜索的书源。检测仅访问书源首页，实际搜索和下载还取决于解析规则。</p>
+      <p class="k" id="sourceHelp">勾选参与下次搜索的书源。检测仅访问书源首页，实际搜索和下载还取决于解析规则。</p>
       <p class="k" id="probeStatus" role="status"></p>
       <div class="table-wrap"><table class="table"><thead><tr><th>参与搜索</th><th>域名</th><th>首页状态</th><th>耗时</th></tr></thead>
         <tbody id="sourceNames"></tbody></table></div>
@@ -83,8 +87,9 @@ document.addEventListener('DOMContentLoaded', () => {
       <div class="card">
         <div class="config-field"><label for="otherFormat" class="field-label">默认格式</label><select id="otherFormat">
           <option value="epub">EPUB</option><option value="txt">TXT</option><option value="pdf">PDF</option></select></div>
+        <div class="config-field" id="otherToSimplifiedRow"><label class="toggle-line" for="otherToSimplified"><input type="checkbox" id="otherToSimplified"><span>导出时繁体转简体</span></label></div>
         <div class="config-field"><span class="field-label">保存路径</span><span class="otherPath"></span><button id="pickOther">选择文件夹</button></div>
-        <p class="k">更改后自动保存，只影响其他小说的新任务。已下载的文件保留在原位置。</p>
+        <p class="k">更改后自动保存，只影响其他小说的新导出文件。章节缓存保留原文，搜索与预览保持原样。</p>
       </div>
     </section>
     <dialog id="confirmOther" aria-labelledby="confirmTitle">
@@ -110,7 +115,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const dialog = $('#otherDialog');
   const q = $('#otherQuery'), go = $('#otherSearch button'), form = $('#otherDownload');
   const first = $('#firstChapter'), last = $('#lastChapter'), filter = $('#filterSource');
-  let other = false, current = {}, seq = 0, busy = false, preview, keyword = '';
+  let mode = 'tomato', other = false, current = {}, seq = 0, busy = false, preview, keyword = '';
   const results = [], seenUrls = new Set();
   const val = text => esc(String(text ?? ''));
   const src = text => '<span class="sourceTag">' + val(text) + '</span>';
@@ -151,10 +156,13 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#clearDone').onclick = () => confirmAction('清除所有已完成的任务？','clearDone');
   $('#clearHistory').onclick = () => confirmAction('清空全部下载历史？','clearHistory');
   let historyDirty = true;
+  const catalogOf = j => (j?.catalog === 'classic' ? 'classic' : 'other');
+  const visibleJobs = () => (current.jobs || []).filter(j => catalogOf(j) === mode);
+  const visibleHistory = () => (current.history || []).filter(j => catalogOf(j) === mode);
   function showHistory() {
     historyDirty = false;
     const query = $('#historyQuery').value.toLowerCase().trim();
-    const list = (current.history || []).filter(j =>
+    const list = visibleHistory().filter(j =>
       [j.title,j.source,j.file].some(value => value?.toLowerCase().includes(query)));
     $('#historyCount').textContent = list.length + ' 条记录';
     renderJobs($('#otherHistory'),list,true);
@@ -168,8 +176,10 @@ document.addEventListener('DOMContentLoaded', () => {
     files.forEach((f,i) => {
       if (!f.name.toLowerCase().includes(query) || (format && !f.name.toUpperCase().endsWith('.'+format))) return;
       const canRead = hubBridge.platform === 'android' && /\.(epub|txt)$/i.test(f.name);
+      const canConvert = canRead && !!f.traditional;
       rows.push(`<tr><td>${val(f.name)}</td><td>${fmtBytes(f.bytes)}</td>
         <td>${val(f.time)}</td><td><div class="file-actions">
+        ${canConvert ? '<button class="sm" data-file="'+i+'" data-action="convert">转简体</button>' : ''}
         ${canRead ? '<button class="sm primary" data-file="'+i+'" data-action="read">阅读</button>' : ''}
         <button class="sm" data-file="${i}" data-action="open">打开</button>
         ${hubBridge.platform === 'android'
@@ -184,46 +194,82 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#fileFormat').onchange = showFiles;
   $('#otherFiles').onclick = event => {
     const btn = event.target.closest('button[data-file]');
-    if (btn) send(btn.dataset.action,{query:files[btn.dataset.file].name});
+    if (!btn) return;
+    if (btn.dataset.action === 'convert') {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = '转换中…';
+    }
+    send(btn.dataset.action,{query:files[btn.dataset.file].name});
   };
 
-  let sourceList = [], tested = 0, reachable = 0;
+  let sourceList = [], classicSourceList = [], tested = 0, reachable = 0;
+  const activeSourceList = () => mode === 'classic' ? classicSourceList : sourceList;
+  const activeDisabled = () => mode === 'classic' ? (current.classicDisabled || []) : (current.disabled || []);
   function showSources(data) {
     sourceList = data;
-    $('#sourceNames').innerHTML = data.map((item,i) => `<tr>
-      <td><label><input type="checkbox" name="source" data-source="${i}"><span>${val(item.name)}</span></label></td>
-      <td class="k">${val(new URL(item.url).hostname)}</td><td>未检测</td><td>—</td></tr>`).join('');
+    if (mode !== 'classic') renderSourceTable(sourceList);
+  }
+  function showClassicSources(data) {
+    classicSourceList = data;
+    if (mode === 'classic') renderSourceTable(classicSourceList);
+  }
+  function renderSourceTable(data) {
+    $('#sourceNames').innerHTML = data.map((item,i) => {
+      const tag = item.tag ? `<span class="badge warning source-tag">${val(item.tag)}</span>` : '';
+      const note = item.note ? `<div class="k source-note">${val(item.note)}</div>` : '';
+      return `<tr>
+        <td><label><input type="checkbox" name="source" data-source="${i}"><span>${val(item.name)}</span>${tag}</label>${note}</td>
+        <td class="k">${val(new URL(item.url).hostname)}</td><td>未检测</td><td>—</td></tr>`;
+    }).join('');
+    const help = $('#sourceHelp');
+    if (help) {
+      help.textContent = mode === 'classic'
+        ? '勾选参与下次搜索的公版书源。检测仅访问维基文库接口，实际搜索和下载还取决于网络状况。'
+        : data.some(s => s.defaultEnabled === false)
+          ? '勾选参与下次搜索的书源。部分书源受地区或网络环境影响默认未勾选，可按需开启并用“一键测活”确认；检测仅访问首页。'
+          : '勾选参与下次搜索的书源。检测仅访问书源首页，实际搜索和下载还取决于解析规则。';
+    }
     syncSources();
   }
   function syncSources() {
+    const list = activeSourceList();
+    const dis = activeDisabled();
     let enabled = 0;
     for (const field of $('#sourceNames').querySelectorAll('input')) {
-      field.checked = !current.disabled?.includes(sourceList[field.dataset.source].url);
+      const item = list[field.dataset.source];
+      field.checked = !!item && !dis.includes(item.url);
       if (field.checked) enabled++;
     }
-    $('#sourceTotal').textContent = '已启用 ' + enabled + ' / ' + sourceList.length;
+    $('#sourceTotal').textContent = '已启用 ' + enabled + ' / ' + list.length;
   }
-  $('#sourceNames').onchange = e => send('toggleSource',{url:sourceList[e.target.dataset.source].url});
+  $('#sourceNames').onchange = e => {
+    const item = activeSourceList()[e.target.dataset.source];
+    if (!item) return;
+    send(mode === 'classic' ? 'toggleClassic' : 'toggleSource', {url: item.url});
+  };
   $('#probeSources').onclick = () => {
     tested = reachable = 0;
     $('#probeSources').disabled = true;
-    $('#probeStatus').textContent = '正在检测书源首页…';
+    $('#probeStatus').textContent = mode === 'classic' ? '正在检测维基文库接口…' : '正在检测书源首页…';
     for (const row of $('#sourceNames').rows) {
       row.cells[2].className = '';
       row.cells[2].textContent = '检测中…';
       row.cells[3].textContent = '—';
     }
-    send('probe');
+    send('probe', mode === 'classic' ? {catalog: 'classic'} : {});
   };
-  function probeResult(data) {
-    const row = $('#sourceNames').rows[sourceList.findIndex(s => s.url === data.url)];
+  function probeResult(data, expectedMode) {
+    if (mode !== expectedMode) return;
+    const list = activeSourceList();
+    const row = $('#sourceNames').rows[list.findIndex(s => s.url === data.url)];
     if (!row) return;
     if (data.ok) reachable++;
     row.cells[2].className = data.ok ? 'available' : 'error';
     const guide = {'HTTP 403':'拒绝访问','HTTP 404':'页面不存在','HTTP 429':'请求过于频繁'};
     row.cells[2].textContent = guide[data.status] ? data.status + ' ' + guide[data.status] : data.status;
     row.cells[3].textContent = data.ms + ' ms';
-    $('#probeStatus').textContent = '已检测 ' + (++tested) + ' / ' + sourceList.length + ' 个书源';
+    $('#probeStatus').textContent = '已检测 ' + (++tested) + ' / ' + list.length + ' 个书源';
   }
 
   const choices = new Map();
@@ -246,17 +292,84 @@ document.addEventListener('DOMContentLoaded', () => {
     if (key === 'history' && historyDirty) showHistory();
     if (key === 'search' && hubBridge.platform === 'desktop') q.focus();
   }
-  const choose = useOther => {
-    other = useOther;
-    document.body.classList.toggle('other',other);
-    $('#tomato').setAttribute('aria-pressed',!other);
-    $('#others').setAttribute('aria-pressed',other);
+  const otherCards = [
+    ['西游记','西游记','吴承恩'], ['红楼梦','红楼梦','曹雪芹'], ['三国演义','三国演义','罗贯中'],
+    ['水浒传','水浒传','施耐庵'], ['聊斋志异','聊斋志异','蒲松龄'], ['山海经','山海经','佚名']
+  ];
+  const classicCards = [
+    ['西游记','西游记','吴承恩'], ['红楼梦','红楼梦','曹雪芹'], ['三国演义','三国演义','罗贯中'],
+    ['水浒传','水浒传','施耐庵'], ['聊斋志异','聊斋志异','蒲松龄'], ['Pride and Prejudice','傲慢与偏见','Jane Austen']
+  ];
+  function syncModeChrome() {
+    const isClassic = mode === 'classic';
+    const bannerHelp = page.querySelector('.search-banner > p');
+    if (bannerHelp) bannerHelp.textContent = isClassic
+      ? '检索中英文维基文库中的免费公版经典（不含现代版权书）。'
+      : '按书名或作者查找，比较不同书源的版本。';
+    q.placeholder = isClassic
+      ? '输入公版书名或维基文库链接…'
+      : (hubBridge.platform === 'android' ? '书名、作者或链接' : '输入书名、作者或书籍链接…');
+    const shelfHeading = page.querySelector('.shelf-heading h3');
+    if (shelfHeading && shelfHeading.lastChild) shelfHeading.lastChild.textContent = isClassic ? '公版精选' : '经典名著';
+    const shelfLink = page.querySelector('#showSources');
+    if (shelfLink) shelfLink.textContent = isClassic ? '查看公版来源' : '查看支持的书源';
+    const cardsBox = page.querySelector('.classics');
+    if (cardsBox) {
+      const list = isClassic ? classicCards : otherCards;
+      cardsBox.innerHTML = list.map(([queryText, label, author]) => `
+        <button type="button" data-query="${val(queryText)}" title="搜索《${val(label)}》" aria-label="搜索《${val(label)}》，${val(author)}">
+          <span class="cover" aria-hidden="true">${val(label)}</span>
+          <strong>${val(label)}</strong><span class="author">${val(author)}</span>
+        </button>`).join('');
+    }
+    const heroTitle = page.querySelector('.status-hero-title a');
+    const heroTags = page.querySelector('.status-tags');
+    const heroVer = page.querySelector('.status-val');
+    if (heroTitle) {
+      heroTitle.href = isClassic ? 'https://zh.wikisource.org/' : 'https://github.com/freeok/so-novel';
+      heroTitle.textContent = isClassic ? '维基文库公版适配器' : 'so-novel v1.12.1';
+    }
+    if (heroTags) heroTags.innerHTML = isClassic
+      ? '<span class="status-tag">CC BY-SA / 公有领域</span><span class="status-tag jade">免费合法 · 免代理</span>'
+      : '<span class="status-tag">AGPL-3.0</span><span class="status-tag jade">多书源聚合</span>';
+    if (heroVer) heroVer.textContent = isClassic ? 'MediaWiki API (zh/en)' : 'v1.12.1';
+    $('#probeSources').disabled = false;
+    $('#probeSources').textContent = '一键测活';
+    $('#probeStatus').textContent = '';
+    delete $('#otherJobs').dataset.emptyMode;
+    delete $('#otherHistory').dataset.emptyMode;
+    renderSourceTable(activeSourceList());
+  }
+  const choose = nextMode => {
+    if (typeof nextMode === 'boolean') nextMode = nextMode ? 'other' : 'tomato';
+    const changed = nextMode !== mode;
+    mode = nextMode;
+    other = mode !== 'tomato';
+    document.body.classList.toggle('other', other);
+    document.body.classList.toggle('classic', mode === 'classic');
+    $('#tomato').setAttribute('aria-pressed', mode === 'tomato');
+    $('#others').setAttribute('aria-pressed', mode === 'other');
+    $('#classics').setAttribute('aria-pressed', mode === 'classic');
     open.onclick = () => other ? send('folder') : hubBridge.post('books');
-    if (other) { send('state'); switchPage(); }
-    else if (location.hash === '#search' && hubBridge.platform === 'desktop') $('#q').focus();
+    if (other) {
+      if (changed) {
+        resetLookup();
+        clearSearchExtras();
+        results.length = 0;
+        seenUrls.clear();
+        filter.replaceChildren(new Option('全部书源',''));
+        $('#otherResults tbody').replaceChildren();
+        $('#otherResults').hidden = true;
+        hint('');
+        syncModeChrome();
+      }
+      send('state');
+      switchPage();
+    } else if (location.hash === '#search' && hubBridge.platform === 'desktop') $('#q').focus();
   };
-  $('#tomato').onclick = () => choose(false);
-  $('#others').onclick = () => choose(true);
+  $('#tomato').onclick = () => choose('tomato');
+  $('#others').onclick = () => choose('other');
+  $('#classics').onclick = () => choose('classic');
   window.addEventListener('hashchange',switchPage);
   const search = setupSearch(page.querySelector('[data-page="search"]'), () => {
     resetLookup();
@@ -270,6 +383,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#reloadOther').onclick = () => send('library');
   $('#pickOther').onclick = () => send('pick');
   $('#otherFormat').onchange = e => send('format',{format:e.target.value});
+  if (hubBridge.platform !== 'android') $('#otherToSimplifiedRow').hidden = true;
+  $('#otherToSimplified').onchange = e => send('toSimplified',{enabled:e.target.checked});
   for (const field of page.querySelectorAll('select, input[type=number], input[type=text]')) {
     field.name = field.id;
     field.autocomplete = 'off';
@@ -360,8 +475,10 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#otherResults').hidden = true;
     search.start(query);
     busy = true; goLabel();
-    hint('正在搜索并检查目录，能预览的版本会陆续显示…', 'loading');
-    send('search',{query,seq:++seq});
+    hint(mode === 'classic'
+      ? '正在检索维基文库并核验目录，能导出的公版书会陆续显示…'
+      : '正在搜索并检查目录，能预览的版本会陆续显示…', 'loading');
+    send('search', mode === 'classic' ? {query, catalog:'classic', seq:++seq} : {query, seq:++seq});
   };
   function updateRange() {
     const n = +last.value - +first.value + 1;
@@ -383,7 +500,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!preview || +first.value > +last.value) return;
     $('#otherDownload [type=submit]').disabled = true;
     send('download',{url:preview.url,format:$('#outFormat').value,start:+first.value,end:+last.value,
-      skipFailed:$('#skipFailed').checked,seq});
+      skipFailed:$('#skipFailed').checked,catalog:preview.catalog || (mode === 'classic' ? 'classic' : 'other'),seq});
   };
   let pendingCancelId = null, pendingCancelTimer = null;
   const stateLabels = {paused:'等待恢复',running:'下载中',queued:'排队中',done:'已完成',partial:'已导出，存在缺章',failed:'失败',cancelled:'已取消'};
@@ -488,14 +605,14 @@ document.addEventListener('DOMContentLoaded', () => {
     el._jobsList = list;
     bindJobsClick(el);
     if (!list.length) {
-      const mode = history && current.history.length ? 'filtered' : 'empty';
-      if (el.dataset.emptyMode === mode) return;
-      el.dataset.emptyMode = mode;
-      el.innerHTML = mode === 'filtered'
+      const emptyKind = history && visibleHistory().length ? 'filtered' : 'empty';
+      if (el.dataset.emptyMode === emptyKind) return;
+      el.dataset.emptyMode = emptyKind;
+      el.innerHTML = emptyKind === 'filtered'
         ? '<p class="k">没有符合条件的记录，请更换关键词。</p>'
         : `<div class="card idle-card">
           <div class="idle-icon">${idleIcon}</div>
-          <strong>暂无其他小说的下载${history ? '历史' : '任务'}</strong>
+          <strong>暂无${mode === 'classic' ? '经典公版' : '其他小说'}的下载${history ? '历史' : '任务'}</strong>
           <p>${history ? '完成的下载记录会自动保留在这里，方便重新预览或定位。' : '在搜索页选择书源并预览目录后，可将章节加入下载队列。'}</p>
           <button type="button" class="sm primary" data-go-search>去搜索小说</button>
         </div>`;
@@ -549,6 +666,7 @@ document.addEventListener('DOMContentLoaded', () => {
       else notify(data);
     }
     if (type === 'results') {
+      if (data.catalog && data.catalog !== mode) return;
       rejected += data.rejected || 0;
       skipped += data.skipped || 0;
       if (data.issue) {
@@ -600,16 +718,21 @@ document.addEventListener('DOMContentLoaded', () => {
       current = data;
       page.querySelectorAll('.otherPath').forEach(el => el.textContent = data.folder);
       $('#otherFormat').value = data.format;
+      if ($('#otherToSimplified')) $('#otherToSimplified').checked = !!data.toSimplified;
       $('#pickOther').disabled = data.busy;
       $('#pickOther').title = data.busy ? '任务完成后可以更改目录' : '';
-      const n = data.jobs.filter(j => ['running','queued','paused'].includes(j.state)).length;
-      $('#otherCount').textContent = n || '';
-      renderJobs($('#otherJobs'),data.jobs,false);
-      const paused = data.jobs.filter(j => j.state === 'paused').length;
+      const jobs = visibleJobs();
+      const hist = visibleHistory();
+      const otherActive = data.jobs.filter(j => catalogOf(j) === 'other' && ['running','queued','paused'].includes(j.state)).length;
+      const classicActive = data.jobs.filter(j => catalogOf(j) === 'classic' && ['running','queued','paused'].includes(j.state)).length;
+      $('#otherCount').textContent = otherActive || '';
+      $('#classicCount').textContent = classicActive || '';
+      renderJobs($('#otherJobs'),jobs,false);
+      const paused = jobs.filter(j => j.state === 'paused').length;
       $('#pausedHint').hidden = !paused;
       $('#pausedHint').textContent = '上次有 ' + paused + ' 项下载未完成。点击继续下载可复用已缓存章节。';
-      $('#clearDone').disabled = !data.jobs.some(j => j.state === 'done');
-      $('#clearHistory').disabled = !data.history.length;
+      $('#clearDone').disabled = !jobs.some(j => j.state === 'done');
+      $('#clearHistory').disabled = !hist.length;
       historyDirty = true;
       if (other && location.hash === '#history') showHistory();
       syncSources();
@@ -625,11 +748,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (type === 'library') { files = data; showFiles(); }
     if (type === 'sources') showSources(data);
-    if (type === 'probeResult') probeResult(data);
+    if (type === 'classicSources') showClassicSources(data);
+    if (type === 'probeResult') probeResult(data, 'other');
+    if (type === 'classicProbeResult') probeResult(data, 'classic');
     if (type === 'probeDone') {
+      if (mode !== 'other') return;
       $('#probeSources').disabled = false;
       $('#probeSources').textContent = '重新测活';
       $('#probeStatus').textContent = '检测完成，' + reachable + ' / ' + sourceList.length + ' 个首页可访问。';
+    }
+    if (type === 'classicProbeDone') {
+      if (mode !== 'classic') return;
+      $('#probeSources').disabled = false;
+      $('#probeSources').textContent = '重新测活';
+      $('#probeStatus').textContent = '检测完成，' + reachable + ' / ' + classicSourceList.length + ' 个公版接口可访问。';
     }
   });
   new MutationObserver(() => {
@@ -637,5 +769,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }).observe($('#jobsBody'),{childList:true});
   send('state');
   send('sources');
-  choose(false);
+  send('classicSources');
+  choose('tomato');
 });

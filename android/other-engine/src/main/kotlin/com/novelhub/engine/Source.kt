@@ -13,6 +13,7 @@ import java.io.InterruptedIOException
 import java.net.SocketException
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import java.nio.charset.Charset
 import java.security.cert.CertificateException
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -21,7 +22,7 @@ import javax.net.ssl.SSLException
 internal class SourceHttpException(val code: Int, message: String, val retryAfterMs: Long? = null) : IOException(message)
 
 internal fun httpErrorMessage(code: Int): String = when (code) {
-    403 -> "HTTP 403，书源拒绝访问，请更换书源"
+    403 -> "HTTP 403，站点拒绝当前网络/IP 访问，可稍后重试、切换网络或暂时关闭该源"
     404 -> "HTTP 404，页面不存在，请检查链接或换源"
     429 -> "HTTP 429，访问过于频繁，请稍后再试"
     else -> "HTTP $code，书源响应异常，请稍后重试或换源"
@@ -29,35 +30,62 @@ internal fun httpErrorMessage(code: Int): String = when (code) {
 
 internal data class Chapter(val title: String, val url: String)
 internal data class Book(val url: String, val title: String, val author: String, val intro: String,
-                         val source: Source, val chapters: List<Chapter>)
+                         val source: BookSource, val chapters: List<Chapter>)
 
-internal class Source(private val rule: JSONObject, private val http: OkHttpClient) {
-    val name = rule.getString("name")
-    val url = rule.getString("url")
+internal interface BookSource {
+    val name: String
+    val url: String
+    val host: String
+    val concurrency: Int
+    val minIntervalMs: Long
+    val maxAttempts: Int
+    val retryMinIntervalMs: Long
+    val retryMaxIntervalMs: Long
+    val checkTimeoutMs: Long
+    val defaultEnabled: Boolean get() = true
+    val tag: String get() = ""
+    val note: String get() = ""
+    fun owns(value: String): Boolean
+    fun cooldown(waitMs: Long)
+    fun probe()
+    fun search(query: String, key: Any): List<JSONObject>
+    fun preview(value: String, key: Any, hint: JSONObject? = null, deadline: Long? = null): Book
+    fun chapter(chapter: Chapter, key: Any, pageCache: MutableMap<String, Source.CachedPage>? = null): String
+}
+
+internal class Source(private val rule: JSONObject, private val http: OkHttpClient) : BookSource {
+    override val name = rule.getString("name")
+    override val url = rule.getString("url")
     // Some mobile layouts redirect POST searches to a different host, losing the form data.
     private val userAgent = if (rule.optBoolean("desktopLayout"))
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
     else "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
     private val home = url.toHttpUrl().newBuilder().scheme("https").port(443).build()
-    val host: String get() = home.host
+    override val host: String get() = home.host
     private val crawl = rule.optJSONObject("crawl")
-    val concurrency: Int = (crawl?.optInt("concurrency", DEFAULT_CONCURRENCY) ?: DEFAULT_CONCURRENCY)
+    override val concurrency: Int = (crawl?.optInt("concurrency", DEFAULT_CONCURRENCY) ?: DEFAULT_CONCURRENCY)
         .coerceIn(1, MAX_CONCURRENCY)
-    val minIntervalMs: Long = (crawl?.optLong("minInterval", 0L) ?: 0L).coerceAtLeast(0L)
-    val maxAttempts: Int = (crawl?.optInt("maxAttempts", DEFAULT_MAX_ATTEMPTS) ?: DEFAULT_MAX_ATTEMPTS)
+    override val minIntervalMs: Long = (crawl?.optLong("minInterval", 0L) ?: 0L).coerceAtLeast(0L)
+    override val maxAttempts: Int = (crawl?.optInt("maxAttempts", DEFAULT_MAX_ATTEMPTS) ?: DEFAULT_MAX_ATTEMPTS)
         .coerceIn(1, MAX_ATTEMPTS)
-    val retryMinIntervalMs: Long = (crawl?.optLong("retryMinInterval", DEFAULT_RETRY_MIN_MS) ?: DEFAULT_RETRY_MIN_MS)
+    override val retryMinIntervalMs: Long = (crawl?.optLong("retryMinInterval", DEFAULT_RETRY_MIN_MS) ?: DEFAULT_RETRY_MIN_MS)
         .coerceIn(100L, MAX_RETRY_MS)
-    val retryMaxIntervalMs: Long = (crawl?.optLong("retryMaxInterval",
+    override val retryMaxIntervalMs: Long = (crawl?.optLong("retryMaxInterval",
         maxOf(retryMinIntervalMs * 4L, DEFAULT_RETRY_MAX_MS)) ?: maxOf(retryMinIntervalMs * 4L, DEFAULT_RETRY_MAX_MS))
         .coerceIn(retryMinIntervalMs, MAX_RETRY_MS)
+    override val checkTimeoutMs: Long = TimeUnit.SECONDS.toMillis(
+        (crawl?.optLong("checkTimeout", DEFAULT_CHECK_TIMEOUT_SEC) ?: DEFAULT_CHECK_TIMEOUT_SEC).coerceIn(3L, 30L)
+    )
+    override val defaultEnabled: Boolean = rule.optBoolean("defaultEnabled", true)
+    override val tag: String = rule.optString("tag").trim()
+    override val note: String = rule.optString("note").trim()
     @Volatile private var cooldownUntilNs = 0L
     private val paceLock = Any()
     private var lastReserved = false
     private var nextRequestAtNs = 0L
-    fun owns(value: String) = runCatching { checked(value); true }.getOrDefault(false)
+    override fun owns(value: String) = runCatching { checked(value); true }.getOrDefault(false)
 
-    fun cooldown(waitMs: Long) {
+    override fun cooldown(waitMs: Long) {
         if (waitMs <= 0L) return
         val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs)
         synchronized(paceLock) {
@@ -87,7 +115,7 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
 
     private fun checked(value: String): HttpUrl {
         val link = value.toHttpUrl()
-        require(link.host == home.host) { "跨域名跳转不支持（${link.host}）" }
+        require(link.host == home.host) { "站点跳转到其他域名（${link.host}），暂不支持自动跟随" }
         require(link.username.isEmpty() && link.password.isEmpty() &&
             link.port == link.defaultPortCompat()) { "书源地址不匹配" }
         return link.newBuilder().scheme("https").port(443).fragment(null).build()
@@ -100,7 +128,7 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         while (cause != null) {
             when (cause) {
                 is SSLException, is CertificateException -> return "证书或 TLS 连接异常"
-                is InterruptedIOException -> return "连接书源超时"
+                is InterruptedIOException -> return "连接超时（可能受当前网络环境影响或站点波动），可切换网络或在运行状态取消勾选"
                 is UnknownHostException -> return "域名解析失败"
                 is SocketException -> return "连接中断"
             }
@@ -125,7 +153,7 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
             if (search != null && hop == 0) {
                 if (search.has("cookies")) request.header("Cookie", search.getString("cookies"))
                 if (search.optString("method") == "post") {
-                    val form = FormBody.Builder()
+                    val form = FormBody.Builder(searchCharset(search))
                     search.getString("data").trim('{','}').split(',').forEach {
                         form.add(it.substringBefore(':').trim(), it.substringAfter(':').trim().replace("%s", keyword))
                     }
@@ -162,7 +190,15 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         error("重定向过多")
     }
 
-    fun probe() { page(url, "probe") }
+    override fun probe() { page(url, "probe") }
+
+    private fun searchCharset(spec: JSONObject): Charset {
+        val raw = spec.optString("charset").trim()
+        return if (raw.isEmpty()) Charsets.UTF_8 else Charset.forName(raw)
+    }
+
+    private fun String.cleanAuthor(): String =
+        replace(AUTHOR_PREFIX, "").trim()
 
     private fun Element.field(spec: JSONObject, key: String): String {
         val selector = spec.optString(key).substringBefore('@')
@@ -171,26 +207,46 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         return if (item.tagName() == "meta") item.attr("content") else item.text()
     }
 
-    fun search(query: String, key: Any): List<JSONObject> {
+    override fun search(query: String, key: Any): List<JSONObject> {
         val spec = rule.getJSONObject("search")
-        val start = spec.getString("url").replace("%s", URLEncoder.encode(query, "UTF-8"))
+        val charset = searchCharset(spec)
+        val start = spec.getString("url").replace("%s", URLEncoder.encode(query, charset.name()))
         val doc = page(start, key, spec, query)
         val results = linkedMapOf<String, JSONObject>()
         fun parse(document: Document) {
             for (row in document.select(spec.getString("result"))) {
-                val a = row.selectFirst(spec.getString("bookName").substringBefore('@')) ?: continue
-                val href = a.absUrl("href")
-                if (!owns(href) || a.text().isBlank()) continue
+                val linkEl = if (spec.has("bookUrl")) {
+                    row.selectFirst(spec.getString("bookUrl").substringBefore('@'))
+                } else {
+                    row.selectFirst(spec.getString("bookName").substringBefore('@'))
+                } ?: continue
+                val href = linkEl.absUrl("href")
+                val rawTitle = row.field(spec, "bookName").ifBlank { linkEl.text() }
+                if (!owns(href) || rawTitle.isBlank()) continue
                 results[href] = json("url" to href, "sourceName" to name,
-                    "bookName" to a.text().replace(Regex("^\\[[^]]*]"), ""),
-                    "author" to row.field(spec, "author").removePrefix("作者：").trim(),
+                    "bookName" to rawTitle.replace(Regex("^\\[[^]]*]"), "").trim(),
+                    "author" to row.field(spec, "author").cleanAuthor(),
                     "latestChapter" to row.field(spec, "latestChapter"))
             }
         }
         parse(doc)
-        if (results.isEmpty() && doc.selectFirst("meta[property=og:novel:book_name]") != null) {
-            results[doc.location()] = json("url" to doc.location(), "sourceName" to name,
-                "bookName" to doc.meta("book_name"), "author" to doc.meta("author"))
+        val bookSpec = rule.optJSONObject("book")
+        if (results.isEmpty() && bookSpec != null) {
+            val ogName = doc.meta("book_name")
+            val canonicalUrl = doc.selectFirst("meta[property=og:url]")?.attr("content")?.trim()
+                ?.takeIf { owns(it) } ?: doc.location()
+            val pattern = bookSpec.optString("url")
+            val matchedBook = pattern.isNotBlank() &&
+                Regex(pattern).containsMatchIn(canonicalUrl.replace("https:", url.substringBefore(':') + ":"))
+            if (ogName.isNotBlank() || matchedBook) {
+                val title = doc.field(bookSpec, "bookName").ifBlank { ogName }
+                    .ifBlank { doc.selectFirst("h1")?.text().orEmpty() }
+                if (title.isNotBlank()) {
+                    results[canonicalUrl] = json("url" to canonicalUrl, "sourceName" to name,
+                        "bookName" to title,
+                        "author" to doc.field(bookSpec, "author").cleanAuthor().ifBlank { doc.meta("author") })
+                }
+            }
         }
         if (spec.has("nextPage")) {
             doc.select(spec.getString("nextPage")).map { it.absUrl("href") }.distinct()
@@ -202,14 +258,14 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
     private fun Document.meta(key: String) =
         selectFirst("meta[property=og:novel:$key]")?.attr("content").orEmpty()
 
-    fun preview(value: String, key: Any, hint: JSONObject? = null, deadline: Long? = null): Book {
+    override fun preview(value: String, key: Any, hint: JSONObject?, deadline: Long?): Book {
         val doc = page(value, key, deadline = deadline)
         val book = rule.getJSONObject("book")
         val toc = rule.getJSONObject("toc")
         val title = doc.field(book, "bookName").ifBlank { doc.meta("book_name") }
             .ifBlank { hint?.optString("bookName").orEmpty() }.ifBlank { doc.selectFirst("h1")?.text().orEmpty() }
         require(title.isNotBlank()) { "未找到书名" }
-        val author = doc.field(book, "author").removePrefix("作者：").trim().ifBlank { doc.meta("author") }
+        val author = doc.field(book, "author").cleanAuthor().ifBlank { doc.meta("author") }
             .ifBlank { hint?.optString("author").orEmpty() }
         val intro = doc.field(book, "intro").ifBlank { doc.selectFirst("meta[property=og:description]")?.attr("content").orEmpty() }
         val id = Regex(book.optString("url")).find(value.replace("https:", url.substringBefore(':') + ":"))
@@ -250,7 +306,7 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
 
     data class CachedPage(val text: String, val nextUrl: String?)
 
-    fun chapter(chapter: Chapter, key: Any, pageCache: MutableMap<String, CachedPage>? = null): String {
+    override fun chapter(chapter: Chapter, key: Any, pageCache: MutableMap<String, CachedPage>?): String {
         val spec = rule.getJSONObject("chapter")
         val filter = Regex(spec.getString("filterTxt"))
         val pages = mutableListOf<String>()
@@ -305,12 +361,14 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
     }
 
     companion object {
+        private val AUTHOR_PREFIX = Regex("^作[\\s\\u00a0]*者[:：]\\s*")
         private const val DEFAULT_CONCURRENCY = 2
         private const val MAX_CONCURRENCY = 6
         private const val DEFAULT_MAX_ATTEMPTS = 3
         private const val MAX_ATTEMPTS = 6
         private const val DEFAULT_RETRY_MIN_MS = 400L
         private const val DEFAULT_RETRY_MAX_MS = 3_000L
+        private const val DEFAULT_CHECK_TIMEOUT_SEC = 6L
         private const val MAX_RETRY_MS = 15_000L
 
         fun client() = OkHttpClient.Builder()

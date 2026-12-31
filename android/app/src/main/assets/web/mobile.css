@@ -200,9 +200,11 @@ body.is-android #navigation {
 .is-android #sources button {
   flex: 1;
   justify-content: center;
-  font-size: 14.5px;
+  font-size: 13.5px;
+  gap: 4px;
   min-height: 44px;
-  padding: 8px 12px;
+  padding: 8px 6px;
+  white-space: nowrap;
 }
 
 .is-android #subnav {
@@ -464,6 +466,20 @@ body.is-android #navigation {
   min-height: 44px;
   display: flex;
   align-items: center;
+}
+
+.is-android #sourceNames .source-note {
+  margin: 0 0 2px 26px;
+  max-width: none;
+  font-size: 11.5px;
+}
+
+.is-android #sourceNames td:first-child {
+  min-width: 13em;
+}
+
+.is-android .toggle-line {
+  min-height: 44px;
 }
 
 /* Cards, Status, Dialogs & Toast */

@@ -9,6 +9,10 @@ so-novel v1.12.1 (AGPL-3.0)
 https://github.com/freeok/so-novel/tree/v1.12.1
 Additional search rules adapted from so-novel v1.12.1 and v1.11.0 (AGPL-3.0).
 https://github.com/freeok/so-novel/tree/v1.11.0/bundle/rules
+Direct-connect classic/old-book rules added for 落霞读书, 落霞小说, 努努书坊, 飘天文学 (with optional GBK search charset), 黄金屋中文.
+Removed 6 legacy HTTP-only rules without valid HTTPS (香书小说, 梦书中文, 鸟书网, 笔尖中文, 悠久小说网, 阅读库).
+Public-domain classic adapter: Chinese and English Wikisource (MediaWiki API, CC BY-SA / Public Domain).
+Traditional-to-Simplified converter: OpenCC TSCharacters/TSPhrases/STCharacters dictionaries (Apache-2.0, see OpenCC-Apache-2.0.txt).
 Android adaptations: Kotlin rule parser, cache, queue, TXT and EPUB export.
 Modified source: https://github.com/LuckyZyw666/NovelHub/tree/android/android/other-engine
 See bundled AGPL-3.0.txt, Tomato-MIT.txt and so-novel-DISCLAIMER.md.

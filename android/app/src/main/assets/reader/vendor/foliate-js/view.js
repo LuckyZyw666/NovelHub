@@ -334,7 +334,7 @@ export class View extends HTMLElement {
         this.lastLocation = { ...progress, tocItem, pageItem, cfi, range }
         if (reason === 'snap' || reason === 'page' || reason === 'scroll')
             this.history.replaceState(cfi)
-        this.#emit('relocate', this.lastLocation)
+        this.#emit('relocate', { ...this.lastLocation, reason })
     }
     #onLoad({ doc, index }) {
         // set language and dir if not already set
@@ -511,10 +511,10 @@ export class View extends HTMLElement {
         }
     }
     async prev(distance) {
-        await this.renderer.prev(distance)
+        return this.renderer.prev(distance)
     }
     async next(distance) {
-        await this.renderer.next(distance)
+        return this.renderer.next(distance)
     }
     goLeft() {
         return this.book.dir === 'rtl' ? this.next() : this.prev()
