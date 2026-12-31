@@ -18,6 +18,7 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class NovelWorker {
     private static final int SEARCH_LIMIT = 100;
@@ -149,36 +150,155 @@ public final class NovelWorker {
         } catch (Exception ex) { return false; }
     }
 
+    private static final long CHECK_NS = TimeUnit.SECONDS.toNanos(6);
+    private static final long SOURCE_CHECK_NS = TimeUnit.SECONDS.toNanos(12);
+    private record Candidates(Source source, List<SearchResult> rows, String error) {}
+    private record Edition(Path file, Map<String,Object> summary) {}
+    // The lookup JVM owns its working directory. Only an explicit preview writes preview.json.
+    private static final Map<String, Edition> editions = new ConcurrentHashMap<>();
+
+    private static Candidates candidates(Source source, String query) {
+        issue.remove();
+        try {
+            source.config.setSearchLimit(SEARCH_LIMIT);
+            source.config.setCfBypass(null);
+            var seen = new HashSet<String>();
+            var rows = new SearchParser(source.config).parse(query).stream()
+                .filter(b -> matches(source.rule, b.getUrl()) && seen.add(b.getUrl()))
+                .limit(SEARCH_LIMIT)
+                .sorted(Comparator.comparing(b -> !(query.equalsIgnoreCase(b.getBookName())
+                    || query.equalsIgnoreCase(b.getAuthor())))).toList();
+            return new Candidates(source, rows, issue.get());
+        } catch (Exception ex) {
+            return new Candidates(source, List.of(), Objects.requireNonNullElse(issue.get(), parseError));
+        }
+    }
+
     static void search(JSONObject req, List<Source> all, int seq) throws Exception {
         String query = req.getStr("query","").strip();
         var disabled = req.getJSONArray("disabled");
         var sources = all.stream().filter(s -> disabled == null || !disabled.contains(s.rule.getUrl())).toList();
         if (sources.isEmpty()) throw new IllegalArgumentException("没有启用的搜索书源，请在运行状态页勾选书源。");
         if (query.isBlank() || query.length() > 100) throw new IllegalArgumentException("请输入 1 到 100 字的书名或作者。");
-        // Return early matches immediately, even if another site is unavailable.
-        var pool = Executors.newFixedThreadPool(6);
-        try {
-            var tasks = new ExecutorCompletionService<JSONObject>(pool);
-            for (Source source : sources) tasks.submit(() -> {
-                issue.remove();
-                var result = new JSONObject().set("source",source.rule.getName());
-                try {
-                    source.config.setSearchLimit(SEARCH_LIMIT);
-                    source.config.setCfBypass(null);
-                    var items = new SearchParser(source.config).parse(query);
-                    result.set("items",items.stream().filter(b -> matches(source.rule, b.getUrl())).limit(SEARCH_LIMIT).toList());
-                } catch (Exception ex) {
-                    result.set("items",List.of());
-                    if (issue.get() == null) issue.set(parseError);
-                }
-                return result.set("issue",issue.get());
-            });
-            for (int n=1; n<=sources.size(); n++) {
-                var result = tasks.take().get();
-                emit(seq, "results", result.set("checked",n).set("total",sources.size()));
+        for (var edition : editions.values()) {
+            try { Files.deleteIfExists(edition.file()); }
+            catch (IOException ignored) { /* The host also removes the lookup directory at exit. */ }
+        }
+        editions.clear();
+        var progress = new SearchProgress(seq, sources.size());
+        try (var pool = Executors.newFixedThreadPool(6);
+             var checks = Executors.newFixedThreadPool(5);
+             var timer = Executors.newSingleThreadScheduledExecutor()) {
+            try {
+                var tasks = sources.stream().map(source ->
+                    CompletableFuture.supplyAsync(() -> candidates(source, query), pool)
+                        .thenAcceptAsync(batch -> progress.check(batch, timer), checks)
+                ).toArray(CompletableFuture<?>[]::new);
+                CompletableFuture.allOf(tasks).get();
+            } finally {
+                timer.shutdownNow();
+                pool.shutdownNow();
+                checks.shutdownNow();
             }
-        } finally { pool.shutdownNow(); }
+        }
         emit(seq, "searched", sources.size());
+    }
+
+    private static final class SearchProgress {
+        private final int seq, total;
+        private int checked;
+
+        SearchProgress(int seq, int total) { this.seq = seq; this.total = total; }
+
+        private synchronized void report(Source source, List<SearchResult> items, String error, int rejected, int skipped) {
+            if (items.isEmpty()) checked++;
+            emit(seq, "results", new JSONObject().set("source",source.rule.getName()).set("items",items)
+                .set("checked",checked).set("total",total).set("issue",error)
+                .set("rejected",rejected).set("skipped",skipped));
+        }
+
+        // One task per source: its parsers share a mutable rule.
+        void check(Candidates batch, ScheduledExecutorService timer) {
+            long until = System.nanoTime() + SOURCE_CHECK_NS;
+            int rejected = 0, skipped = 0;
+            String error = batch.error();
+            for (int i = 0; i < batch.rows().size(); i++) {
+                if (timer.isShutdown()) return;
+                long now = System.nanoTime();
+                if (now - until >= 0 || httpError(429).equals(error)) {
+                    skipped = batch.rows().size() - i;
+                    break;
+                }
+                var row = batch.rows().get(i);
+                long deadline = now + Math.min(CHECK_NS, until - now);
+                try {
+                    editions.put(row.getUrl(), checkEdition(batch.source(), row.getUrl(), deadline, timer));
+                } catch (Exception ex) {
+                    if (httpError(429).equals(ex.getMessage())) error = ex.getMessage();
+                    rejected++;
+                    continue;
+                }
+                report(batch.source(), List.of(row), null, 0, 0);
+            }
+            report(batch.source(), List.of(), error, rejected, skipped);
+        }
+    }
+
+    private static Edition checkEdition(Source source, String url, long deadline, ScheduledExecutorService timer) throws Exception {
+        var client = HttpClientContext.get();
+        // TocParser uses child threads and overrides OkHttp's call timeout. Bound the entire
+        // preview, including all pagination requests, without cancelling other sites.
+        var calls = ConcurrentHashMap.<okhttp3.Call>newKeySet();
+        var alarm = timer.schedule(() -> calls.forEach(okhttp3.Call::cancel),
+            deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+        var builder = client.newBuilder();
+        var failure = new AtomicReference<IOException>();
+        // Most sources put the directory and the book details on the same page.
+        // Replay that one response within this check instead of making a second GET.
+        var detail = new AtomicReference<okhttp3.Response>();
+        builder.interceptors().add(0, chain -> {
+            calls.add(chain.call());
+            if (timer.isShutdown() || System.nanoTime() - deadline >= 0) throw new InterruptedIOException();
+            try {
+                if (!chain.request().url().toString().equals(url)) return chain.proceed(chain.request());
+                var saved = detail.getAndSet(null);
+                if (saved != null) return saved;
+                var response = chain.proceed(chain.request());
+                try {
+                    var copy = response.peekBody(5L * 1024 * 1024);
+                    if (copy.contentLength() < 5L * 1024 * 1024) detail.set(response.newBuilder().body(copy).build());
+                    return response;
+                } catch (IOException ex) {
+                    response.close();
+                    throw ex;
+                }
+            } catch (IOException ex) {
+                failure.compareAndSet(null, ex);
+                throw ex;
+            }
+        });
+        HttpClientContext.set(builder.build());
+        issue.remove();
+        try {
+            var rule = source.rule;
+            var chapters = readToc(source.config, rule, url);
+            if (failure.get() != null) throw failure.get();
+            if (chapters.isEmpty() || timer.isShutdown() || System.nanoTime() - deadline >= 0)
+                throw new IllegalArgumentException(parseError);
+            // BookParser's needProxy branch keeps the original cover URL and skips
+            // external cover searches. It does not configure a network proxy.
+            boolean previous = rule.isNeedProxy();
+            Rule.Book meta;
+            try {
+                rule.setNeedProxy(true);
+                meta = new BookParser(source.config).parse(url);
+            } finally { rule.setNeedProxy(previous); }
+            if (timer.isShutdown() || System.nanoTime() - deadline >= 0) throw new InterruptedIOException();
+            return saveEdition(Path.of("edition-" + key(url) + ".json"), rule, url, meta, chapters);
+        } finally {
+            alarm.cancel(false);
+            HttpClientContext.set(client);
+        }
     }
 
     // Some sources intermittently time out loading the same book page.
@@ -196,27 +316,38 @@ public final class NovelWorker {
             .orElseThrow(() -> new IllegalArgumentException("未匹配到内置书源，请输入书名搜索，或粘贴支持的书籍详情页链接。"));
     }
 
-    static void preview(String url, int seq) throws Exception {
-        var rule = sourceFor(url);
-        var cfg = AppConfigLoader.loadConfig();
-        cfg.setCfBypass(null);
-        cfg.setSourceId(rule.getId());
+    private static List<Chapter> readToc(AppConfig cfg, Rule rule, String url) {
         // TocParser interpolates a book ID into the cached rule. Restore it even on cancellation.
         var toc = rule.getToc();
         String base = toc.getBaseUri();
-        var chapters = readPage(() -> {
-            try { return new TocParser(cfg).parseAll(url); }
-            finally { toc.setBaseUri(base); }
-        });
-        if (chapters.isEmpty()) throw new IllegalArgumentException("未解析到目录，书源规则可能已失效，请换源。");
-        var meta = readPage(() -> new BookParser(cfg).parse(url));
-        if (Thread.interrupted()) throw new InterruptedException();
-        // Only the summary crosses the WebView bridge. The host moves this file at enqueue time.
-        Files.writeString(snapshot, JSONUtil.toJsonStr(Map.of("meta", meta, "chapters", chapters)));
-        emit(seq, "preview", Map.of("title", meta.getBookName(), "author", meta.getAuthor(),
+        try { return new TocParser(cfg).parseAll(url); }
+        finally { toc.setBaseUri(base); }
+    }
+
+    private static Edition saveEdition(Path path, Rule rule, String url, Rule.Book meta, List<Chapter> chapters) throws IOException {
+        Files.writeString(path, JSONUtil.toJsonStr(Map.of("meta", meta, "chapters", chapters)));
+        return new Edition(path, Map.of("title", meta.getBookName(), "author", meta.getAuthor(),
             "source", rule.getName(), "url",url, "count",chapters.size(),
             "titles",chapters.stream().limit(8).map(Chapter::getTitle).toList(),
             "intro", Objects.toString(meta.getIntro(),"")));
+    }
+
+    static void preview(String url, int seq) throws Exception {
+        var rule = sourceFor(url);
+        var edition = editions.get(url);
+        if (edition != null && Files.isRegularFile(edition.file())) {
+            Files.copy(edition.file(), snapshot, StandardCopyOption.REPLACE_EXISTING);
+        } else {
+            var cfg = AppConfigLoader.loadConfig();
+            cfg.setCfBypass(null);
+            cfg.setSourceId(rule.getId());
+            var chapters = readPage(() -> readToc(cfg, rule, url));
+            if (chapters.isEmpty()) throw new IllegalArgumentException("未解析到目录，书源规则可能已失效，请换源。");
+            var meta = readPage(() -> new BookParser(cfg).parse(url));
+            if (Thread.interrupted()) throw new InterruptedException();
+            edition = saveEdition(snapshot, rule, url, meta, chapters);
+        }
+        emit(seq, "preview", edition.summary());
     }
 
     private static String key(String value) {

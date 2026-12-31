@@ -227,8 +227,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const choices = new Map();
+  let rejected = 0, skipped = 0;
   function clearSearchExtras() {
     choices.clear();
+    rejected = skipped = 0;
     $('#sourceIssues').hidden = true;
     $('#sourceIssues ul').replaceChildren();
   }
@@ -354,10 +356,11 @@ document.addEventListener('DOMContentLoaded', () => {
     seenUrls.clear();
     keyword = query.toLowerCase();
     filter.replaceChildren(new Option('全部书源',''));
+    $('#otherResults tbody').replaceChildren();
     $('#otherResults').hidden = true;
     search.start(query);
     busy = true; goLabel();
-    hint('正在从多个书源搜索…', 'loading');
+    hint('正在搜索并检查目录，能预览的版本会陆续显示…', 'loading');
     send('search',{query,seq:++seq});
   };
   function updateRange() {
@@ -546,6 +549,8 @@ document.addEventListener('DOMContentLoaded', () => {
       else notify(data);
     }
     if (type === 'results') {
+      rejected += data.rejected || 0;
+      skipped += data.skipped || 0;
       if (data.issue) {
         const issues = $('#sourceIssues');
         const li = document.createElement('li');
@@ -554,19 +559,26 @@ document.addEventListener('DOMContentLoaded', () => {
         issues.querySelector('summary').textContent = issues.querySelectorAll('li').length + ' 个书源请求异常';
         issues.hidden = false;
       }
+      const previous = results.length;
       for (const item of data.items) {
         if (seenUrls.has(item.url)) continue;
         seenUrls.add(item.url);
         results.push({...item, index:results.length});
         if (![...filter.options].some(o => o.value === item.sourceName)) filter.add(new Option(item.sourceName,item.sourceName));
       }
-      hint(`已查询 ${data.checked} / ${data.total} 个书源，找到 ${results.length} 条结果`, busy ? 'loading' : '');
-      $('#otherResults').hidden = !results.length;
-      showResults();
+      hint(`正在检查目录，已完成 ${data.checked} / ${data.total} 个书源，${results.length} 个版本可预览`, busy ? 'loading' : '');
+      if (results.length !== previous) {
+        $('#otherResults').hidden = false;
+        showResults();
+      }
     }
     if (type === 'searched') {
       busy = false; goLabel();
-      hint(results.length ? `已查询 ${data} 个书源，找到 ${results.length} 条结果` : '没有找到匹配结果。请尝试完整书名，部分书源可能暂时无法访问。', results.length ? '' : 'error');
+      const summary = results.length ? `已查询 ${data} 个书源，${results.length} 个版本可预览` +
+        (rejected ? `，已隐藏 ${rejected} 个无法预览的版本` : '') :
+        rejected || skipped ? '已检测的版本均无法预览，请稍后重试。' :
+        '没有找到匹配结果。请尝试完整书名，部分书源可能暂时无法访问。';
+      hint(summary + (skipped ? `（${skipped} 个版本未完成检测，可缩小搜索范围后重试）` : ''), results.length ? '' : 'error');
       search.finish(!!results.length);
     }
     if (type === 'preview') {

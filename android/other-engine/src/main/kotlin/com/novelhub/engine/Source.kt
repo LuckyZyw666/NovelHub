@@ -115,7 +115,8 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         return TimeUnit.SECONDS.toMillis(seconds).coerceAtMost(15_000L)
     }
 
-    private fun page(value: String, key: Any, search: JSONObject? = null, keyword: String = ""): Document {
+    private fun page(value: String, key: Any, search: JSONObject? = null, keyword: String = "",
+                     deadline: Long? = null): Document {
         var link = checked(value)
         repeat(5) { hop ->
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -132,6 +133,10 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
                 }
             }
             val call = http.newCall(request.build())
+            if (deadline != null) {
+                if (System.nanoTime() - deadline >= 0) throw InterruptedIOException("目录检测超时")
+                call.timeout().deadlineNanoTime(deadline)
+            }
             val response = try {
                 call.execute()
             } catch (e: IOException) {
@@ -197,8 +202,8 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
     private fun Document.meta(key: String) =
         selectFirst("meta[property=og:novel:$key]")?.attr("content").orEmpty()
 
-    fun preview(value: String, key: Any, hint: JSONObject? = null): Book {
-        val doc = page(value, key)
+    fun preview(value: String, key: Any, hint: JSONObject? = null, deadline: Long? = null): Book {
+        val doc = page(value, key, deadline = deadline)
         val book = rule.getJSONObject("book")
         val toc = rule.getJSONObject("toc")
         val title = doc.field(book, "bookName").ifBlank { doc.meta("book_name") }
@@ -214,11 +219,12 @@ internal class Source(private val rule: JSONObject, private val http: OkHttpClie
         val visited = hashSetOf<String>()
         val chapters = linkedMapOf<String, Chapter>()
         while (pending.isNotEmpty()) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val next = pending.first()
             pending.remove(next)
             if (!visited.add(next)) continue
             check(visited.size <= 250) { "目录页数过多" }
-            val current = if (next == value) doc else page(next, key)
+            val current = if (next == value) doc else page(next, key, deadline = deadline)
             if (toc.has("baseUri")) current.setBaseUri(toc.getString("baseUri").replace("%s", id))
             // Implement the two bundled section-list transformations without executing remote scripts.
             val nodes = if (toc.has("list")) {

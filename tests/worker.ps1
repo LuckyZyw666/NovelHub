@@ -19,7 +19,8 @@ function Test-WorkerScenario($mode,$calls,$hasFile) {
             throw "Unexpected worker requests in $mode"
         }
         $file = @(Get-ChildItem -File -Filter '*.txt')
-        if ($mode -eq 'search' -and !($lines -match '"type":"results"' | Where-Object { $_ -match '"bookName":"测试书"' })) {
+        if ($mode -eq 'search' -and (!($lines -match '"type":"results"' | Where-Object { $_ -match '"bookName":"测试书"' }) -or
+            ($lines -match '"type":"results"' | Where-Object { $_ -match '/related' }) -or !($lines -match '"rejected":20'))) {
             $lines
             throw "Incorrect search results"
         }
@@ -43,7 +44,7 @@ function Test-WorkerScenario($mode,$calls,$hasFile) {
         Write-Host "$mode OK $calls"
     } finally {Pop-Location}
 }
-Test-WorkerScenario search '{/search=1}' $false
+Test-WorkerScenario search '{/book=1, /search=1}' $false
 Test-WorkerScenario preview '{/book=2}' $false
 Test-WorkerScenario strict '{/one=2, /three=1, /two=3}' $false
 Test-WorkerScenario partial '{/two=3}' $true

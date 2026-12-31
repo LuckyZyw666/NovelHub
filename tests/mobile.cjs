@@ -46,12 +46,20 @@ const html = read(templates + '/index.html').replaceAll('{{WEB_BASE_PATH}}','')
           return;
         }
         if (!raw.startsWith('so:')) return;
-        const {action,seq} = JSON.parse(raw.slice(3));
+        const {action,seq,query} = JSON.parse(raw.slice(3));
         const emit = (type,data)=>setTimeout(()=>window.__hubEmit({type,data,seq}), 0);
         if (action === 'state') emit('state',{jobs:[],history:[],folder:'其他小说',format:'epub'});
         if (action === 'search') {
-          emit('results',{items:['书海阁小说网','乙'].map(sourceName=>({bookName:'西游记',author:'吴承恩',
-            sourceName,url:'https://book.example/'+sourceName, latestChapter:'最新章节'.repeat(25)}))});
+          if (query === '无可用版本') {
+            emit('results',{items:[], checked:1, total:1, rejected:2});
+            emit('searched',1);
+            return;
+          }
+          for (const sourceName of ['书海阁小说网','乙']) {
+            emit('results',{checked:0,total:2,items:[{bookName:'西游记',author:'吴承恩',
+              sourceName,url:'https://book.example/'+sourceName, latestChapter:'最新章节'.repeat(25)}]});
+          }
+          emit('results',{items:[],checked:2,total:2,rejected:3,skipped:1});
           emit('searched',2);
         }
       }};
@@ -135,9 +143,16 @@ const html = read(templates + '/index.html').replaceAll('{{WEB_BASE_PATH}}','')
       if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/settings'+width+mode+'.png'});
       await page.evaluate(()=>location.hash='search');
       await page.click('#others');
+      await page.fill('#otherQuery','无可用版本');
+      await page.click('#otherSearch button[type=submit]');
+      await page.waitForSelector('.otherHint.is-error');
+      assert.match(await page.locator('.otherHint').textContent(), /均无法预览/);
+      assert.equal(await page.isVisible('#otherResults'),false);
       await page.fill('#otherQuery','西游记');
       await page.click('#otherSearch button[type=submit]');
       await page.waitForSelector('.versions',{timeout:3000});
+      assert.equal(await page.locator('.versions option').count(),2);
+      assert.match(await page.locator('.otherHint').textContent(), /2 个版本可预览.*已隐藏 3 个.*1 个版本未完成检测/);
       for (const hash of ['search','library','history','jobs','config','status']) {
         await page.evaluate(key=>location.hash=key,hash);
         await page.waitForSelector('#otherPage [data-page="'+hash+'"]:visible',{timeout:2000});

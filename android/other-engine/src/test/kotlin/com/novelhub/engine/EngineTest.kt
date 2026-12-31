@@ -30,6 +30,85 @@ class EngineTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun checksEditionsBeforePublishingAndCancelsOldSearch() {
+        val dir = Files.createTempDirectory("novelhub-search").toFile()
+        val rules = """[{"name":"甲","url":"https://test.example/",
+            "search":{"url":"https://test.example/search?q=%s","result":"article","bookName":"a"},
+            "book":{},"toc":{"item":"li a","nextPage":"a.next"}}]"""
+        val events = LinkedBlockingQueue<JSONObject>()
+        val started = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val bookCalls = AtomicInteger()
+        val client = Source.client().newBuilder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            val body = when (path) {
+                "/search" -> {
+                    val links = when (request.url.queryParameter("q")) {
+                        "book" -> listOf("empty", "slow", "book", "book", "missing", "pages")
+                        "cancel" -> listOf("wait")
+                        "limit" -> listOf("limit", "book")
+                        else -> listOf("empty")
+                    }
+                    links.joinToString("") { "<article><a href='/$it'>$it</a></article>" }
+                }
+                "/book" -> {
+                    assertTrue(chain.call().timeout().hasDeadline())
+                    bookCalls.incrementAndGet()
+                    "<li><a href='/chapter'>第一章</a></li>"
+                }
+                "/slow", "/page2" -> throw java.net.SocketTimeoutException()
+                "/pages" -> "<li><a href='/c1'>第一章</a></li><a class=next href='/page2'>更多</a>"
+                "/wait" -> {
+                    started.countDown()
+                    try { Thread.sleep(10000) } finally { cancelled.countDown() }
+                    error("Not cancelled")
+                }
+                else -> "<h1>不可用</h1>"
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(when (path) { "/missing" -> 404; "/limit" -> 429; else -> 200 })
+                .message("test").body(body.toResponseBody()).build()
+        }.build()
+        fun next(seq: Int, type: String): JSONObject {
+            val event = events.poll(5, TimeUnit.SECONDS) ?: error("Missing $type")
+            assertEquals(event.toString(), seq, event.getInt("seq"))
+            assertEquals(event.toString(), type, event.getString("type"))
+            return event
+        }
+        try {
+            OtherBooksEngine(rules, dir.resolve("books"), dir.resolve("cache"), dir.resolve("state"),
+                { events.offer(it) }, client).use { engine ->
+                engine.handle(json("action" to "search", "query" to "book", "seq" to 1))
+                val items = next(1, "results").getJSONObject("data").getJSONArray("items")
+                assertEquals(1, items.length())
+                val url = items.getJSONObject(0).getString("url")
+                assertEquals("https://test.example/book", url)
+                assertEquals(4, next(1, "results").getJSONObject("data").getInt("rejected"))
+                next(1, "searched")
+                engine.handle(json("action" to "preview", "url" to url, "seq" to 2))
+                assertEquals(1, next(2, "preview").getJSONObject("data").getInt("count"))
+                assertEquals(1, bookCalls.get())
+                engine.handle(json("action" to "search", "query" to "cancel", "seq" to 3))
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                engine.handle(json("action" to "stop"))
+                engine.handle(json("action" to "search", "query" to "empty", "seq" to 4))
+                assertTrue(cancelled.await(5, TimeUnit.SECONDS))
+                val result = next(4, "results").getJSONObject("data")
+                assertEquals(0, result.getJSONArray("items").length())
+                assertEquals(1, result.getInt("rejected"))
+                next(4, "searched")
+                assertTrue(dir.resolve("cache/previews").listFiles().orEmpty().isEmpty())
+                engine.handle(json("action" to "search", "query" to "limit", "seq" to 5))
+                val limit = next(5, "results").getJSONObject("data")
+                assertTrue(limit.getString("issue").contains("429"))
+                assertEquals(1, limit.getInt("skipped"))
+                assertEquals(1, bookCalls.get())
+                next(5, "searched")
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun workflow() {
         val dir = Files.createTempDirectory("novelhub").toFile()
         val rules = """[{"name":"甲","url":"http://test.example/",

@@ -34,6 +34,10 @@ public class WorkerFixture {
                 for (int i = 1; i <= 20; i++)
                     rows.append("<article><a href='/related").append(i).append("'>测试书续集").append(i).append("</a><b>作者</b></article>");
                 html = "<html><body>" + rows + "<article><a href='/book'>测试书</a><b>作者</b></article></body></html>";
+            } else if (path.startsWith("/related")) {
+                if (!counts.containsKey("/book")) throw new AssertionError("Exact match was not checked first");
+                if (path.equals("/related1")) throw new SocketTimeoutException("slow edition");
+                html = "<h1>测试书续集</h1><b>作者</b>"; // Empty TOC
             } else if (path.equals("/book")) {
                 html = """
                     <html><head><meta charset="utf-8"></head><body><h1>测试书</h1><b>作者</b>
@@ -67,6 +71,13 @@ public class WorkerFixture {
                 }
                 query.remove("disabled");
                 NovelWorker.search(query,sources,9);
+                if (Files.exists(Path.of("preview.json"))) throw new AssertionError("Search replaced the active preview");
+                NovelWorker.preview(url, 10);
+                var snapshot = new JSONObject(Files.readString(Path.of("preview.json")));
+                if (snapshot.getJSONArray("chapters").size() != 3 || counts.get("/book") != 1)
+                    throw new AssertionError("Preview did not reuse the checked directory");
+                for (int i = 1; i <= 20; i++)
+                    if (counts.remove("/related" + i) != 1) throw new AssertionError("Missing check " + i);
             } else if (mode.equals("preview")) {
                 NovelWorker.preview(url, 9);
             } else {

@@ -54,6 +54,8 @@ class OtherBooksEngine(
         private const val TMP_TTL_MS = 60L * 60 * 1000
         private const val ACTIVE_GRACE_MS = 10L * 60 * 1000
         private const val MAX_CACHE_BYTES = 128L * 1024 * 1024
+        private val CHECK_NS = TimeUnit.SECONDS.toNanos(6)
+        private val SOURCE_CHECK_NS = TimeUnit.SECONDS.toNanos(12)
         private const val MAX_ACTIVE_BOOKS = 2
         private const val AIMD_RAMP_STREAK = 12
         private val HEX_DIR = Regex("^[a-f0-9]{64}$")
@@ -66,6 +68,8 @@ class OtherBooksEngine(
 
     @Volatile private var sources = validateRules(rules, http)
     private val snapshots = File(stateFile.parentFile ?: folder, "queue")
+    private val searchSnapshots = File(cache, "previews")
+    private val checks = Executors.newFixedThreadPool(5)
     private val pool = Executors.newFixedThreadPool(5)
     private val downloads = Executors.newFixedThreadPool(MAX_ACTIVE_BOOKS)
     private val retryScheduler = Executors.newSingleThreadScheduledExecutor()
@@ -74,7 +78,8 @@ class OtherBooksEngine(
     private val queuedBooks = ArrayDeque<QueuedBook>()
     private val activeHosts = mutableSetOf<String>()
     private val queries = mutableListOf<Future<*>>()
-    private val hints = ConcurrentHashMap<String, JSONObject>()
+    private data class CheckedEdition(val id: String, val hint: JSONObject)
+    private val editions = ConcurrentHashMap<String, CheckedEdition>()
     private val previews = ConcurrentHashMap<String, Book>()
     private val cancelled = ConcurrentHashMap.newKeySet<String>()
     private val jobs = mutableListOf<JSONObject>()
@@ -105,11 +110,11 @@ class OtherBooksEngine(
         }
     }
 
-    private fun snapshotFile(id: String) = File(snapshots, "$id.json")
+    private fun snapshotFile(id: String, directory: File = snapshots) = File(directory, "$id.json")
 
-    private fun saveSnapshot(id: String, book: Book) {
+    private fun saveSnapshot(id: String, book: Book, directory: File = snapshots) {
         runCatching {
-            snapshots.mkdirs()
+            directory.mkdirs()
             val chapters = JSONArray()
             book.chapters.forEach { chapters.put(json("title" to it.title, "url" to it.url)) }
             val payload = json(
@@ -119,7 +124,7 @@ class OtherBooksEngine(
                 "intro" to book.intro,
                 "chapters" to chapters
             )
-            val target = snapshotFile(id)
+            val target = snapshotFile(id, directory)
             val tmp = File(target.path + ".tmp")
             try {
                 tmp.writeText(payload.toString())
@@ -130,9 +135,9 @@ class OtherBooksEngine(
         }
     }
 
-    private fun loadSnapshot(id: String, expectedUrl: String): Book? = runCatching {
+    private fun loadSnapshot(id: String, expectedUrl: String, directory: File = snapshots): Book? = runCatching {
         if (!JOB_ID.matches(id)) return null
-        val file = snapshotFile(id)
+        val file = snapshotFile(id, directory)
         if (!file.isFile) return null
         val data = JSONObject(file.readText())
         val url = data.getString("url")
@@ -231,6 +236,8 @@ class OtherBooksEngine(
             }
         }
         disabled.retainAll(sources.map { it.url }.toSet())
+        // A previous process may have left temporary search snapshots behind.
+        searchSnapshots.listFiles()?.filter { JOB_ID.matches(it.name.substringBefore('.')) }?.forEach { it.delete() }
         loaded = true
         runCatching { pool.submit { expireCache() } }
     }
@@ -293,10 +300,15 @@ class OtherBooksEngine(
         http.dispatcher.runningCalls().filter { it.request().tag() is Int }.forEach { it.cancel() }
     }
 
+    private fun clearSearch() {
+        editions.values.forEach { snapshotFile(it.id, searchSnapshots).delete() }
+        editions.clear()
+        previews.clear()
+    }
+
     private fun search(query: String, seq: Int) {
         stopLookup()
-        hints.clear()
-        previews.clear()
+        clearSearch()
         val token = lookup
         val selected = sources.filter { it.url !in disabled }
         require(query.isNotBlank() && selected.isNotEmpty()) { "请输入关键词并启用书源" }
@@ -308,22 +320,81 @@ class OtherBooksEngine(
                     batch.put("issue", e.message ?: "请求失败")
                     emptyList()
                 }
-                synchronized(this) {
+                fun report(row: JSONObject?) = synchronized(this) {
                     if (lookup == token) {
-                        rows.forEach { hints[it.getString("url")] = it }
-                        batch.put("items", JSONArray(rows)).put("checked", ++count)
-                        send("results", batch, seq)
-                        if (count == selected.size) send("searched", count, seq)
+                        if (row == null) {
+                            send("results", batch.put("checked", ++count), seq)
+                            if (count == selected.size) send("searched", count, seq)
+                        } else {
+                            send("results", json("source" to source.name, "total" to selected.size,
+                                "checked" to count, "items" to JSONArray(listOf(row))), seq)
+                        }
                     }
+                }
+                if (rows.isEmpty()) report(null)
+                else synchronized(this) {
+                    if (lookup == token) queries.add(checks.submit {
+                        checkEditions(source, query, rows, token, batch) { report(it) }
+                        report(null)
+                    })
                 }
             })
         }
     }
 
+    // Serialize requests to each site without blocking searches on other sites.
+    private fun checkEditions(source: Source, query: String, rows: List<JSONObject>, token: Int,
+                              batch: JSONObject, report: (JSONObject) -> Unit) {
+        val until = System.nanoTime() + SOURCE_CHECK_NS
+        val ordered = rows.sortedByDescending {
+            it.optString("bookName").equals(query, true) || it.optString("author").equals(query, true)
+        }
+        var rejected = 0
+        for ((index, row) in ordered.withIndex()) {
+            if (lookup != token || Thread.currentThread().isInterrupted) return
+            val now = System.nanoTime()
+            if (now - until >= 0) {
+                batch.put("skipped", rows.size - index)
+                break
+            }
+            val deadline = now + minOf(CHECK_NS, until - now)
+            val url = row.getString("url")
+            val result = try {
+                source.preview(url, token, row, deadline)
+            } catch (e: Exception) {
+                if (e is SourceHttpException && e.code == 429) {
+                    rejected++
+                    batch.put("issue", e.message).put("skipped", rows.size - index - 1)
+                    break
+                }
+                null
+            }
+            if (result == null || System.nanoTime() - deadline >= 0) {
+                rejected++
+                continue
+            }
+            // Keep large tables of contents off the heap and separate from queued downloads.
+            val id = UUID.randomUUID().toString()
+            saveSnapshot(id, result, searchSnapshots)
+            synchronized(this) {
+                if (lookup != token) {
+                    snapshotFile(id, searchSnapshots).delete()
+                    return
+                }
+                editions[url] = CheckedEdition(id, row)
+                report(row)
+            }
+        }
+        batch.put("rejected", rejected)
+    }
+
     private fun book(url: String, key: Any): Book {
         previews[url]?.let { return it }
+        val edition = editions[url]
+        if (edition != null) loadSnapshot(edition.id, url, searchSnapshots)?.let { return it }
         val source = sources.firstOrNull { it.owns(url) } ?: error("不支持该书源地址")
-        return source.preview(url, key, hints[url])
+        return source.preview(url, key, edition?.hint,
+            if (edition != null && key is Int) System.nanoTime() + CHECK_NS else null)
     }
 
     private fun preview(url: String, seq: Int) {
@@ -375,8 +446,7 @@ class OtherBooksEngine(
         val next = validateRules(rulesText, http)
         load()
         stopLookup()
-        hints.clear()
-        previews.clear()
+        clearSearch()
         sources = next
         disabled.retainAll(next.map { it.url }.toSet())
         sendSources()
@@ -782,7 +852,10 @@ class OtherBooksEngine(
         }
     }
 
-    override fun close() {
+    @Synchronized override fun close() {
+        stopLookup()
+        clearSearch()
+        checks.shutdownNow()
         pool.shutdownNow()
         retryScheduler.shutdownNow()
         downloadPools.values.forEach { it.shutdownNow() }
